@@ -1,0 +1,9 @@
+cache/
+dist/
+__pycache__/
+.gradle/
+build/
+app/build/
+local.properties
+app/src/main/assets/core.db
+app/src/main/assets/core.version

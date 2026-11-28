@@ -20,7 +20,7 @@ data class LinkNotice(val code: String, val entry: CatalogEntry?, val openedIn: 
  * Without a translation, the reference is read as KJV and opened in the translation being read, mapped through the
  * verse keys (in the Claude Translation biblereader://MAL/4 opens Malachi 3:19). With one, the app switches to that
  * translation and reads the reference in its own numbering. See "Opening a passage from another app" in
- * android/README.md for the rules and examples.
+ * README.md for the rules and examples.
  */
 object Links {
     const val SCHEME = "biblereader"

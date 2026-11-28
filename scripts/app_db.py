@@ -1,9 +1,14 @@
-"""Build the Android app's translation packs from bible.sqlite and the eBible.org texts.
+"""Build Bible Reader's translation packs from bible.sqlite and the eBible.org texts.
 
-Usage: python3 -I scripts/app_db.py
+Usage: python3 -I scripts/app_db.py          all packs (needs every source; run scripts/fetch_sources.sh first)
+       python3 -I scripts/app_db.py --core   only the bundled Claude Translation pack (needs bible.sqlite only)
+
+bible.sqlite comes from the Claude Translation repository (https://github.com/randomfox/bible-translation) and holds
+the translation, its notes, the KJV and the Hebrew and Greek source texts. scripts/fetch_sources.sh downloads it,
+at a pinned commit, to cache/sources/bible.sqlite.
 
 Each translation becomes one SQLite "pack". The app installs packs into its own library database:
-  - the Claude Translation (CT) pack is bundled in the APK: android/app/src/main/assets/core.db
+  - the Claude Translation (CT) pack is bundled in the APK: app/src/main/assets/core.db
   - every other pack is gzipped into dist/packs/<CODE>.db.gz and listed in dist/packs/catalog.json,
     which are published as assets of the GitHub release "translations" (scripts/publish_packs.sh).
 
@@ -32,10 +37,11 @@ import sys
 from dataclasses import dataclass, field
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT / "bible.sqlite"
+SOURCES = ROOT / "cache/sources"
+SRC = SOURCES / "bible.sqlite"
 PACK_FORMAT = 1
 VERSE_ID_BASE = 10_000_000
-CATALOG_URL = "https://github.com/randomfox/bible-translation/releases/download/translations/"
+CATALOG_URL = "https://github.com/randomfox/bible-reader/releases/download/translations/"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -152,7 +158,6 @@ def load_orig(src, meta):
     return t
 
 
-SOURCES = ROOT / "cache/sources"
 EBIBLE = "Text from eBible.org (https://ebible.org/), which distributes it as public domain."
 
 
@@ -245,10 +250,13 @@ def write_pack(t, sort, books, out):
 def main():
     dist = ROOT / "dist/packs"
     dist.mkdir(parents=True, exist_ok=True)
-    assets = ROOT / "android/app/src/main/assets"
+    assets = ROOT / "app/src/main/assets"
     assets.mkdir(parents=True, exist_ok=True)
     for old in ("bible.db", "bible.tmp"):
         (assets / old).unlink(missing_ok=True)
+    core_only = "--core" in sys.argv[1:]
+    if not SRC.exists():
+        sys.exit(f"{SRC} is missing. Run scripts/fetch_sources.sh first.")
     src = sqlite3.connect(SRC)
     meta = dict(src.execute("SELECT key, value FROM meta"))
     books = []
@@ -257,6 +265,8 @@ def main():
         books.append((bid, code, osis, name, test, kjv_ch))
     catalog = []
     for sort, loader in enumerate(TRANSLATIONS):
+        if core_only and loader is not load_ft:
+            continue
         t = loader(src, meta)
         bundled = t.id == 1
         raw = (assets / "core.db") if bundled else dist / f"{t.code}.db"
@@ -277,6 +287,8 @@ def main():
         catalog.append(entry)
         size = "bundled" if bundled else f"{entry['size'] / 1e6:.1f} MB"
         print(f"{t.code:8} {len(t.verses):6} verses  version {version}  {size}")
+    if core_only:
+        return
     (dist / "catalog.json").write_text(json.dumps({"format": PACK_FORMAT, "base_url": CATALOG_URL,
                                                    "translations": catalog}, indent=1, ensure_ascii=False))
 

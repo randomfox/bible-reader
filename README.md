@@ -1,6 +1,10 @@
-# Bible Reader (Android)
+# Bible Reader
 
-Bible Reader is an Android app for the translations in this repository. The Claude Translation (CT) is built in. The King James Version, Berean Standard Bible, World English Bible, Young's Literal Translation, the Hebrew and Greek source texts (WLC and SBLGNT) and the Greek Textus Receptus can be downloaded in the app (⋮ → Download translations), at 0.6–2.5 MB each. It is built with Kotlin and Jetpack Compose. The release APK is about 3.5 MB.
+Bible Reader is an Android app for reading and comparing Bible translations. The [Claude Translation](https://github.com/randomfox/bible-translation) (CT) is built in. The King James Version, Berean Standard Bible, World English Bible, Young's Literal Translation, the Hebrew and Greek source texts (WLC and SBLGNT) and the Greek Textus Receptus can be downloaded in the app (⋮ → Download translations), at 0.6–2.5 MB each. It is built with Kotlin and Jetpack Compose. The release APK is about 3.5 MB.
+
+> **Made with Claude.** The app and the Claude Translation were produced by Claude, Anthropic's AI model, working under the direction of the repository's owner. No human biblical scholars have reviewed the translation or its notes on the KJV. They will contain mistakes. Use them for reading and comparison, not as an authority, and check any passage that matters against established translations and the original texts.
+
+**[Download the APK](https://github.com/randomfox/bible-reader/releases/latest)**
 
 - **Reader:** a blue top bar with the reference and translation in the centre between previous and next chapter arrows, over a clean page with blue verse numbers and serif text. Swipe left or right to change chapter. It follows the phone's light or dark theme.
 - **Quick Nav:** tap the reference or the list icon. Book names sit in three columns under swipeable Old and New Testament tabs, then a five-column grid of chapters. The translation button and Home are in its bar.
@@ -88,14 +92,14 @@ On Android 11 and later, an app can only see whether Bible Reader is installed i
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/randomfox/bible-translation/releases/latest) on your phone, open it, and allow installs from your browser or file manager when Android asks. The APK is signed with a development key, not a store key.
+Download the APK from the [latest release](https://github.com/randomfox/bible-reader/releases/latest) on your phone, open it, and allow installs from your browser or file manager when Android asks. The APK is signed with a development key, not a store key.
 
 ## Internet use and privacy
 
 The app has the `INTERNET` permission and uses it only for translations:
 
 - **When:** only when you open the Translations screen (⋮ → Download translations, or **Get more**), which fetches `catalog.json`, and when you tap **Download** or **Update**, which fetches that translation's pack. Nothing runs in the background or at startup.
-- **Where:** only the GitHub release [`translations`](https://github.com/randomfox/bible-translation/releases/tag/translations) on github.com, which redirects downloads to githubusercontent.com.
+- **Where:** only the GitHub release [`translations`](https://github.com/randomfox/bible-reader/releases/tag/translations) on github.com, which redirects downloads to githubusercontent.com.
 - **What is sent:** ordinary HTTPS requests for those files. There is no account, analytics, advertising, crash reporting or tracking, and nothing you read, write in your notes or search leaves the phone. GitHub sees your IP address, as with any download.
 - **Offline:** reading, comparing, notes and search need no connection. The Claude Translation is built in, and downloaded translations stay on the phone.
 
@@ -104,24 +108,27 @@ The app has the `INTERNET` permission and uses it only for translations:
 Each translation is a **pack**: a small SQLite file built by `scripts/app_db.py`, with the layout described at the top of that script.
 
 - The CT pack is bundled in the APK as `assets/core.db`. Its content hash is in `assets/core.version`.
-- The other packs are gzipped into `dist/packs/<CODE>.db.gz`, listed in `dist/packs/catalog.json` with their size, SHA-256 and content version, and published as assets of the GitHub release [`translations`](https://github.com/randomfox/bible-translation/releases/tag/translations) by `scripts/publish_packs.sh`.
+- The other packs are gzipped into `dist/packs/<CODE>.db.gz`, listed in `dist/packs/catalog.json` with their size, SHA-256 and content version, and published as assets of the GitHub release [`translations`](https://github.com/randomfox/bible-reader/releases/tag/translations) by `scripts/publish_packs.sh`.
 - The app keeps one writable library database (`library.db`). On first run, and whenever the APK carries a new CT version, it installs `core.db` into it. The Translations screen reads `catalog.json`, downloads a pack, checks its SHA-256, and copies the rows in, building a search index for English texts. **Update** appears when the catalog's version differs from the installed one. **Remove** deletes the rows.
 - A verse's id is `translation_id × 10,000,000 + n`, so packs never collide. Translation ids are fixed and saved in the app's settings, so never change or reuse one.
 
 ## Building
 
-You need JDK 17 or later, the Android SDK (platform 36), and Python 3. The build runs `scripts/app_db.py` first, which regenerates `app/src/main/assets/bible.db` from `../bible.sqlite`.
+You need JDK 17 or later, the Android SDK (platform 36), Python 3 and curl. Before compiling, the build runs `scripts/fetch_sources.sh --core`, which downloads `bible.sqlite` from the [Claude Translation repository](https://github.com/randomfox/bible-translation) at the commit pinned in that script (about 20 MB, checked against its SHA-256) into `cache/sources/`. It then runs `scripts/app_db.py --core`, which builds `app/src/main/assets/core.db` from it. To build from a local copy of the translation instead, put that `bible.sqlite` at `cache/sources/bible.sqlite`.
 
-To rebuild and publish the downloadable packs (after changing a translation or adding one):
+To take a new version of the Claude Translation, set `CT_COMMIT` and `CT_SHA256` in `scripts/fetch_sources.sh` and delete `cache/sources/bible.sqlite`.
+
+To rebuild and publish the downloadable packs (after changing a translation or adding one), with the GitHub CLI signed in:
 
 ```bash
 scripts/publish_packs.sh
 ```
 
+It downloads the eBible.org texts into `cache/sources/` first. It also copies `catalog.json` to the old `translations` release in the Claude Translation repository, where Bible Reader 0.4.0 and earlier look for it.
+
 To build the app:
 
 ```bash
-cd android
 echo "sdk.dir=/path/to/android-sdk" > local.properties
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -141,3 +148,7 @@ To add one:
 4. Add the loader to `TRANSLATIONS` and run `scripts/publish_packs.sh`. Installed apps see it on the Translations screen with no app update.
 
 Notes (`notes`) and book notes (`book_notes`) belong to the translation that made them. They are keyed by KJV reference, so they show up under the same verse in every translation.
+
+## Licence
+
+The app and the scripts are dedicated to the public domain under [CC0 1.0](LICENSES/CC0-1.0.txt). The translations it bundles or downloads keep their own terms, given in [LICENSE.md](LICENSE.md) and on the app's About screen.

@@ -144,7 +144,7 @@ class Library(private val context: Context, private val db: BibleDb) {
     }
 
     companion object {
-        const val BASE_URL = "https://github.com/randomfox/bible-translation/releases/download/translations/"
+        const val BASE_URL = "https://github.com/randomfox/bible-reader/releases/download/translations/"
     }
 }
 
