@@ -38,8 +38,9 @@ data class SearchHit(val translationId: Int, val verse: Verse)
 
 /**
  * The app's library: one writable SQLite database holding every installed translation. Each translation
- * arrives as a "pack" (see scripts/app_db.py): the Claude Translation is bundled in the APK, the rest are
- * downloaded (see Library.kt). Installing a pack copies its rows in; removing deletes them.
+ * is installed from one of two places: the Claude Translation from the "pack" bundled in the APK (see
+ * scripts/app_db.py), the rest from their publishers' own files, read on the phone (see Library.kt and Sources.kt).
+ * Removing a translation deletes its rows.
  */
 class BibleDb private constructor(private val db: SQLiteDatabase) {
     /** Installed translations, in display order. Compose state, so screens update after an install. */
@@ -81,6 +82,48 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             db.execSQL("DETACH DATABASE p")
         }
         refresh()
+    }
+
+    /** Installs a translation read from its publisher's files, replacing any older copy of it. */
+    fun install(e: CatalogEntry, verses: List<SourceVerse>) {
+        db.beginTransaction()
+        try {
+            deleteRows(e.id)
+            db.execSQL("INSERT INTO translations VALUES (?,?,?,?,?,?,?,?,?,?,?)", arrayOf<Any>(e.id, e.code, e.name,
+                e.language, e.description, e.license, e.attribution, e.markup, if (e.searchable) 1 else 0, e.sort, e.version))
+            val verse = db.compileStatement("INSERT INTO verses VALUES (?,?,?,?,?,?)")
+            val key = db.compileStatement("INSERT INTO verse_keys VALUES (?,?,?,?)")
+            verses.forEachIndexed { n, v ->
+                val id = e.id.toLong() * VERSE_ID_BASE + n + 1
+                verse.bindLong(1, id); verse.bindLong(2, e.id.toLong()); verse.bindLong(3, v.book.toLong())
+                verse.bindLong(4, v.chapter.toLong()); verse.bindLong(5, v.verse.toLong()); verse.bindString(6, v.text)
+                verse.executeInsert()
+                for ((kc, kv) in v.keys) {
+                    key.bindLong(1, id); key.bindLong(2, v.book.toLong()); key.bindLong(3, kc.toLong()); key.bindLong(4, kv.toLong())
+                    key.executeInsert()
+                }
+            }
+            if (e.searchable) {
+                db.execSQL("CREATE VIRTUAL TABLE fts_${e.id} USING fts4(content=\"\", text, tokenize=unicode61)")
+                db.execSQL("INSERT INTO fts_${e.id} (docid, text) SELECT id, text FROM verses WHERE translation_id=${e.id}")
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        refresh()
+    }
+
+    /** Every verse's KJV keys in a translation, by its own reference. */
+    fun keysByReference(tid: Int): Map<Triple<Int, Int, Int>, List<Pair<Int, Int>>> {
+        val out = HashMap<Triple<Int, Int, Int>, MutableList<Pair<Int, Int>>>(40_000)
+        db.rawQuery("SELECT v.book_id, v.chapter, v.verse, k.kjv_chapter, k.kjv_verse FROM verses v " +
+            "JOIN verse_keys k ON k.verse_id = v.id WHERE v.translation_id = ? ORDER BY v.id, k.kjv_chapter, k.kjv_verse",
+            arrayOf(tid.toString())).use { c ->
+            while (c.moveToNext())
+                out.getOrPut(Triple(c.getInt(0), c.getInt(1), c.getInt(2))) { ArrayList(1) } += c.getInt(3) to c.getInt(4)
+        }
+        return out
     }
 
     fun remove(tid: Int) {
@@ -264,6 +307,8 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         private const val SCHEMA_VERSION = 2
         const val PACK_FORMAT = 1
         const val CORE_ID = 1
+        /** A verse's id is translation_id × VERSE_ID_BASE + n, so translations never collide. */
+        const val VERSE_ID_BASE = 10_000_000L
 
         private val SCHEMA = listOf(
             "CREATE TABLE translations (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, " +

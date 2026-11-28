@@ -1,6 +1,6 @@
 # Bible Reader
 
-Bible Reader is an Android app for reading and comparing Bible translations. The [Claude Translation](https://github.com/randomfox/bible-translation) (CT) is built in. The King James Version, Berean Standard Bible, World English Bible, Young's Literal Translation, the Hebrew and Greek source texts (WLC and SBLGNT) and the Greek Textus Receptus can be downloaded in the app (⋮ → Download translations), at 0.6–2.5 MB each. It is built with Kotlin and Jetpack Compose. The release APK is about 3.5 MB.
+Bible Reader is an Android app for reading and comparing Bible translations. The [Claude Translation](https://github.com/randomfox/bible-translation) (CT) is built in. The King James Version, Berean Standard Bible, World English Bible, Young's Literal Translation, the Hebrew and Greek source texts (WLC and SBLGNT) and the Greek Textus Receptus can be downloaded in the app (⋮ → Download translations). Each comes straight from its publisher, eBible.org or the Hebrew and Greek projects on GitHub, and the app sets it up on the phone. It is built with Kotlin and Jetpack Compose. The release APK is about 3.5 MB.
 
 > **Made with Claude.** The app and the Claude Translation were produced by Claude, Anthropic's AI model, working under the direction of the repository's owner. No human biblical scholars have reviewed the translation or its notes on the KJV. They will contain mistakes. Use them for reading and comparison, not as an authority, and check any passage that matters against established translations and the original texts.
 
@@ -46,7 +46,7 @@ Add `?translation=CODE` to open the passage in a particular translation. CODE is
 
 The same rules apply within the translation as below: a verse it leaves out opens the next verse it has, and a chapter past the end of the book opens chapter 1.
 
-**If the translation isn't downloaded**, the passage opens in the translation being read, and a prompt offers to download the one the link asked for. The reference is still read in the named translation's numbering, using the `numbering` field of the catalog the app last fetched: `original` for the Claude Translation and Hebrew & Greek, `kjv` for the rest. So `biblereader://MAL/3/24?translation=HEB-GRK` opens KJV Malachi 4:6 for someone reading the KJV. The catalog is refreshed only when the Translations screen opens, so an app that has never opened it reads the reference as KJV.
+**If the translation isn't downloaded**, the passage opens in the translation being read, and a prompt offers to download the one the link asked for. The reference is still read in the named translation's numbering, which the app knows for every translation it offers: Hebrew Bible and SBL Greek New Testament numbering for the Claude Translation and Hebrew & Greek, KJV numbering for the rest. So `biblereader://MAL/3/24?translation=HEB-GRK` opens KJV Malachi 4:6 for someone reading the KJV.
 
 **An unknown code**, such as `?translation=NIV`, opens the passage in the translation being read, reading the reference as KJV, and says the translation isn't available.
 
@@ -96,35 +96,30 @@ Download the APK from the [latest release](https://github.com/randomfox/bible-re
 
 ## Internet use and privacy
 
-The app has the `INTERNET` permission and uses it only for translations:
+The app has the `INTERNET` permission and uses it only to download translations:
 
-- **When:** only when you open the Translations screen (⋮ → Download translations, or **Get more**), which fetches `catalog.json`, and when you tap **Download** or **Update**, which fetches that translation's pack. Nothing runs in the background or at startup.
-- **Where:** only the GitHub release [`translations`](https://github.com/randomfox/bible-reader/releases/tag/translations) on github.com, which redirects downloads to githubusercontent.com.
-- **What is sent:** ordinary HTTPS requests for those files. There is no account, analytics, advertising, crash reporting or tracking, and nothing you read, write in your notes or search leaves the phone. GitHub sees your IP address, as with any download.
+- **When:** only when you tap **Download** or **Update** on the Translations screen (⋮ → Download translations). The list of translations is part of the app, so opening the screen fetches nothing. Nothing runs in the background or at startup.
+- **Where:** straight from each translation's publisher. Nothing is rehosted.
+  - **eBible.org** for the KJV, BSB, WEB, YLT and Textus Receptus: one zip each, `https://ebible.org/Scriptures/<module>_vpl.zip`.
+  - **raw.githubusercontent.com** for the Hebrew & Greek: the 39 books of the [Open Scriptures Hebrew Bible](https://github.com/openscriptures/morphhb) and the 27 books and the apparatus for Romans of the [SBL Greek New Testament](https://github.com/LogosBible/SBLGNT), at pinned commits.
+- **What is sent:** ordinary HTTPS requests for those files. There is no account, analytics, advertising, crash reporting or tracking, and nothing you read, write in your notes or search leaves the phone. The publisher sees your IP address, as with any download.
 - **Offline:** reading, comparing, notes and search need no connection. The Claude Translation is built in, and downloaded translations stay on the phone.
 
 ## How translations are stored and downloaded
 
-Each translation is a **pack**: a small SQLite file built by `scripts/app_db.py`, with the layout described at the top of that script.
-
-- The CT pack is bundled in the APK as `assets/core.db`. Its content hash is in `assets/core.version`.
-- The other packs are gzipped into `dist/packs/<CODE>.db.gz`, listed in `dist/packs/catalog.json` with their size, SHA-256 and content version, and published as assets of the GitHub release [`translations`](https://github.com/randomfox/bible-reader/releases/tag/translations) by `scripts/publish_packs.sh`.
-- The app keeps one writable library database (`library.db`). On first run, and whenever the APK carries a new CT version, it installs `core.db` into it. The Translations screen reads `catalog.json`, downloads a pack, checks its SHA-256, and copies the rows in, building a search index for English texts. **Update** appears when the catalog's version differs from the installed one. **Remove** deletes the rows.
-- A verse's id is `translation_id × 10,000,000 + n`, so packs never collide. Translation ids are fixed and saved in the app's settings, so never change or reuse one.
+- The app keeps one writable library database (`library.db`). Every translation's verses go into the same tables, with the layout described at the top of `scripts/app_db.py`. A verse's id is `translation_id × 10,000,000 + n`, so translations never collide. Translation ids are fixed and saved in the app's settings, so never change or reuse one.
+- **The Claude Translation** is bundled in the APK as `assets/core.db`, built by `scripts/app_db.py`, with its content hash in `assets/core.version`. On first run, and whenever the APK carries a new version, the app copies it into the library.
+- **The other translations** are listed in `Sources.kt`, with where each comes from and how to read it. **Download** fetches the publisher's file, reads it on the phone (`SourceReader`), links each verse to its KJV references, and copies the rows in, building a search index for English texts.
+  - eBible.org's verse-per-line texts use KJV numbering, so each verse's key is its own reference. The WEB's Romans doxology, at 14:24–26, is keyed to KJV 16:25–27.
+  - The Hebrew & Greek is read from the OSHB XML and the SBLGNT text files the same way the Claude Translation's source text was: morpheme slashes and variant signs removed, a ketiv marked `(K)` and followed by `[Q: qere]`, and Romans 16:25–27 added from the SBLGNT apparatus. It shares the Claude Translation's numbering, so it takes the Claude Translation's keys.
+- Publishers can correct their files, so there is no checksum to compare. Instead the app checks that a download holds a whole text before installing it.
+- Each entry has a recipe version. **Update** appears when the app carries a different one, for example after a pinned commit changes. **Remove** deletes the rows.
 
 ## Building
 
-You need JDK 17 or later, the Android SDK (platform 36), Python 3 and curl. Before compiling, the build runs `scripts/fetch_sources.sh --core`, which downloads `bible.sqlite` from the [Claude Translation repository](https://github.com/randomfox/bible-translation) at the commit pinned in that script (about 20 MB, checked against its SHA-256) into `cache/sources/`. It then runs `scripts/app_db.py --core`, which builds `app/src/main/assets/core.db` from it. To build from a local copy of the translation instead, put that `bible.sqlite` at `cache/sources/bible.sqlite`.
+You need JDK 17 or later, the Android SDK (platform 36), Python 3 and curl. Before compiling, the build runs `scripts/fetch_sources.sh`, which downloads `bible.sqlite` from the [Claude Translation repository](https://github.com/randomfox/bible-translation) at the commit pinned in that script (about 20 MB, checked against its SHA-256) into `cache/sources/`. It then runs `scripts/app_db.py`, which builds `app/src/main/assets/core.db` from it. To build from a local copy of the translation instead, put that `bible.sqlite` at `cache/sources/bible.sqlite`.
 
 To take a new version of the Claude Translation, set `CT_COMMIT` and `CT_SHA256` in `scripts/fetch_sources.sh` and delete `cache/sources/bible.sqlite`.
-
-To rebuild and publish the downloadable packs (after changing a translation or adding one), with the GitHub CLI signed in:
-
-```bash
-scripts/publish_packs.sh
-```
-
-It downloads the eBible.org texts into `cache/sources/` first. It also copies `catalog.json` to the old `translations` release in the Claude Translation repository, where Bible Reader 0.4.0 and earlier look for it.
 
 To build the app:
 
@@ -138,16 +133,16 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Adding a translation
 
-The app database holds any number of translations. Each translation keeps its own verse numbering, and each verse is tied to one or more KJV references (`verse_keys`). The Compare tab, translation switching and notes all work through those keys.
+The library holds any number of translations. Each keeps its own verse numbering, and each verse is tied to one or more KJV references (`verse_keys`). The Compare tab, translation switching, notes and links all work through those keys.
 
-To add one:
+To add one, add a `CatalogEntry` to `CATALOG` in `Sources.kt`:
 
-1. In `scripts/app_db.py`, write a loader that returns a `Translation`. For an eBible.org verse-per-line text, `vpl_loader` does it in one call, as for the BSB, WEB, YLT and TR. Give it a new `id`. Ids are saved in the app's settings, so never change or reuse one. For each verse, give `(book_id, chapter, verse, text, [(kjv_chapter, kjv_verse), ...])`. If the translation uses KJV numbering, the key is just its own reference.
-2. Set `markup`. Use `italic` if `[words]` mark supplied words, or `keep` if brackets are part of the text.
-3. Set `searchable`, and fill in `license` and `attribution`, which the About screen shows.
-4. Add the loader to `TRANSLATIONS` and run `scripts/publish_packs.sh`. Installed apps see it on the Translations screen with no app update.
+1. Give it a new `id`. Ids are saved in the app's settings, so never change or reuse one.
+2. For an eBible.org text, set `source = Vpl("<module>")`, the module name in its `<module>_vpl.zip`. If the text doesn't use KJV numbering, give a `remap` from its references to KJV ones. Any other format needs a reader in `SourceReader` and a `Source` type for it.
+3. Set `markup`: `italic` if `[words]` mark supplied words, or `keep` if brackets are part of the text. Set `searchable`, `numbering`, and fill in `description`, `license` and `attribution`, which the Translations and About screens show.
+4. Build and release the app.
 
-Notes (`notes`) and book notes (`book_notes`) belong to the translation that made them. They are keyed by KJV reference, so they show up under the same verse in every translation.
+Notes (`notes`) and book notes (`book_notes`) come only with the Claude Translation. They are keyed by KJV reference, so they show up under the same verse in every translation.
 
 ## Licence
 

@@ -43,7 +43,7 @@ object Links {
     }
 
     /** Opens a link. Returns a notice to show if it named a translation that isn't available. */
-    fun open(l: Link, db: BibleDb, state: AppState, catalog: List<CatalogEntry>?): LinkNotice? {
+    fun open(l: Link, db: BibleDb, state: AppState, catalog: List<CatalogEntry>): LinkNotice? {
         val named = l.translation?.let { c -> db.translations.firstOrNull { it.code.equals(c, ignoreCase = true) } }
         if (named != null) {
             // The reference is in this translation's own numbering.
@@ -52,8 +52,8 @@ object Links {
             return null
         }
         // No translation, or one that isn't installed: open in the translation being read. Read the reference in the
-        // named translation's numbering if the catalog says what it is, otherwise as KJV.
-        val entry = l.translation?.let { c -> catalog?.firstOrNull { it.code.equals(c, ignoreCase = true) } }
+        // numbering of the translation the link named if the app offers it, otherwise as KJV.
+        val entry = l.translation?.let { c -> catalog.firstOrNull { it.code.equals(c, ignoreCase = true) && !it.bundled } }
         val tid = state.translationId
         val pos = if (entry?.numbering == "original") {
             // Every "original"-numbered translation shares the Claude Translation's numbering, which is always installed.

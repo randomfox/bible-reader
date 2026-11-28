@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 8
-        versionName = "0.4.1"
+        versionName = "0.5.0"
     }
 
     buildTypes {
@@ -41,7 +41,7 @@ val bibleDb = tasks.register<Exec>("bibleDb") {
     outputs.file(file("src/main/assets/core.db"))
     outputs.file(file("src/main/assets/core.version"))
     workingDir = root
-    commandLine("bash", "-c", "scripts/fetch_sources.sh --core && python3 -I scripts/app_db.py --core")
+    commandLine("bash", "-c", "scripts/fetch_sources.sh && python3 -I scripts/app_db.py")
 }
 tasks.named("preBuild") { dependsOn(bibleDb) }
 

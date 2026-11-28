@@ -20,7 +20,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,49 +33,24 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
-import java.util.zip.GZIPInputStream
 
-/** One translation offered for download, from catalog.json in the GitHub release "translations". */
-data class CatalogEntry(
-    val id: Int, val code: String, val name: String, val description: String, val license: String,
-    val version: String, val sort: Int, val file: String?, val size: Long, val sha256: String?, val bundled: Boolean,
-    /** "kjv" or "original" (Hebrew Bible / SBL Greek New Testament numbering), for links naming it. */
-    val numbering: String = "kjv",
-)
-
-/** Fetches the catalog and downloads, checks and installs translation packs. Downloads outlive the screen. */
+/**
+ * Downloads translations from their publishers (eBible.org, and GitHub for the Hebrew and Greek), reads them on the
+ * phone and installs them. Nothing is fetched until the reader taps Download. Downloads outlive the screen.
+ */
 class Library(private val context: Context, private val db: BibleDb) {
-    var catalog by mutableStateOf<List<CatalogEntry>?>(null)
-        private set
+    /** The translations on offer. Built into the app, so the Translations screen needs no connection. */
+    val catalog: List<CatalogEntry> = CATALOG
     var error by mutableStateOf<String?>(null)
         private set
     /** Download progress per translation id: 0..1 while downloading, null when idle. */
     val progress = mutableStateMapOf<Int, Float>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val cached = File(context.filesDir, "catalog.json")
-    private var baseUrl = BASE_URL
 
-    init { runCatching { parse(cached.readText()) } }
-
-    private fun parse(json: String) {
-        val root = JSONObject(json)
-        baseUrl = root.optString("base_url", BASE_URL)
-        val list = root.getJSONArray("translations")
-        catalog = (0 until list.length()).map { i ->
-            val o = list.getJSONObject(i)
-            CatalogEntry(o.getInt("id"), o.getString("code"), o.getString("name"), o.getString("description"),
-                o.getString("license"), o.getString("version"), o.getInt("sort"), o.optString("file").ifEmpty { null },
-                o.optLong("size"), o.optString("sha256").ifEmpty { null }, o.optBoolean("bundled"),
-                o.optString("numbering", "kjv"))
-        }.sortedBy { it.sort }
-    }
+    init { File(context.filesDir, "catalog.json").delete() }  // left by 0.4 and earlier, which fetched a catalog
 
     /**
      * Set after a failed connection. The app can't tell "offline" from "network switched off for this app"
@@ -85,94 +59,113 @@ class Library(private val context: Context, private val db: BibleDb) {
     var networkBlocked by mutableStateOf(false)
         private set
 
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        try {
-            val json = get(BASE_URL + "catalog.json").use { it.readBytes().decodeToString() }
-            parse(json)
-            cached.writeText(json)
-            error = null
-            networkBlocked = false
-        } catch (e: Exception) {
-            networkBlocked = true
-            error = "Couldn't reach the translation list. Check your connection. If you are online, network access " +
-                "may be switched off for this app (for example the Network permission on GrapheneOS)." +
-                if (catalog != null) " Showing the last list downloaded." else ""
-        }
-    }
-
     fun download(e: CatalogEntry) {
-        if (e.file == null || progress[e.id] != null) return
+        val source = e.source ?: return
+        if (progress[e.id] != null) return
         progress[e.id] = 0f
         scope.launch {
-            val gz = File(context.cacheDir, e.file)
-            val raw = File(context.cacheDir, "${e.code}.db")
+            val tmp = File(context.cacheDir, "${e.code}.download")
             try {
-                val sha = MessageDigest.getInstance("SHA-256")
-                get(baseUrl + e.file).use { input ->
-                    gz.outputStream().use { out ->
-                        val buf = ByteArray(1 shl 16)
-                        var done = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n); sha.update(buf, 0, n); done += n
-                            if (e.size > 0) progress[e.id] = (done.toFloat() / e.size).coerceAtMost(1f)
-                        }
+                val verses = when (source) {
+                    is Vpl -> {
+                        fetch(source.url, tmp) { progress[e.id] = it * 0.8f }
+                        val ids = db.books.associate { it.code to it.id }
+                        tmp.inputStream().buffered().use { SourceReader.vpl(it, source, ids) }
                     }
+                    Original -> original { progress[e.id] = it * 0.9f }
                 }
-                val hex = sha.digest().joinToString("") { "%02x".format(it) }
-                check(e.sha256 == null || hex == e.sha256) { "The download was damaged. Try again." }
+                // Publishers' files can change, so there is no checksum to compare; check the text is whole instead.
+                check(verses.size >= 7_900 && verses.map { it.book }.toSet().size >= 27) {
+                    "The file from ${e.host} didn't hold a whole text. Try again later."
+                }
                 progress[e.id] = 1f
-                GZIPInputStream(gz.inputStream()).use { input -> raw.outputStream().use { input.copyTo(it, 1 shl 16) } }
-                db.install(raw)
+                db.install(e, verses)
                 error = null
+                networkBlocked = false
             } catch (ex: Exception) {
-                error = "${e.name}: " + (ex.message?.takeIf { ex is IllegalStateException || ex is IllegalArgumentException }
-                    ?: "download failed. Check your connection, or whether network access is allowed for this app.")
-                    .also { if (ex !is IllegalStateException && ex !is IllegalArgumentException) networkBlocked = true }
+                val known = ex is IllegalStateException || ex is IllegalArgumentException
+                error = "${e.name}: " + (ex.message?.takeIf { known }
+                    ?: "download from ${e.host} failed. Check your connection, or whether network access is allowed for this app.")
+                if (!known) networkBlocked = true
             } finally {
-                gz.delete(); raw.delete()
+                tmp.delete()
                 progress.remove(e.id)
             }
         }
     }
 
-    private fun get(url: String) = (URL(url).openConnection() as HttpURLConnection).run {
-        connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
-        check(responseCode == 200) { "Server returned $responseCode." }
-        inputStream
+    /** The Hebrew and Greek, one book per file, keyed through the Claude Translation, which shares their numbering. */
+    private fun original(onProgress: (Float) -> Unit): List<SourceVerse> {
+        val keys = db.keysByReference(BibleDb.CORE_ID)
+        val k = { b: Int, c: Int, v: Int -> keys[Triple(b, c, v)].orEmpty() }
+        val files = Original.files
+        val out = ArrayList<SourceVerse>(31_200)
+        val ot = Original.OT.size
+        val nt = Original.NT.size
+        files.forEachIndexed { i, url ->
+            val bytes = get(url).use { it.readBytes() }
+            out += when {
+                i < ot -> SourceReader.oshb(bytes.inputStream(), i + 1, k)
+                i < ot + nt -> SourceReader.sblgnt(bytes.inputStream(), i + 1, k)
+                else -> {
+                    val have = out.filter { it.book == 45 && it.chapter == 16 }.map { it.verse }.toSet()
+                    SourceReader.romansDoxology(bytes.inputStream(), k).filter { it.verse !in have }
+                }
+            }
+            onProgress((i + 1f) / files.size)
+        }
+        out.sortWith(compareBy({ it.book }, { it.chapter }, { it.verse }))
+        return out
     }
 
-    companion object {
-        const val BASE_URL = "https://github.com/randomfox/bible-reader/releases/download/translations/"
+    private fun fetch(url: String, to: File, onProgress: (Float) -> Unit) {
+        val conn = open(url)
+        val size = conn.contentLengthLong
+        conn.inputStream.use { input ->
+            to.outputStream().use { out ->
+                val buf = ByteArray(1 shl 16)
+                var done = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n); done += n
+                    if (size > 0) onProgress((done.toFloat() / size).coerceAtMost(1f))
+                }
+            }
+        }
     }
+
+    private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
+        check(responseCode == 200) { "${URL(url).host} returned $responseCode." }
+    }
+
+    private fun get(url: String) = open(url).inputStream
 }
 
 @Composable
 fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
     val c = LocalBibleColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    // Refresh on open and whenever the screen comes back (e.g. after changing the permission in settings).
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { library.refresh() }
-    }
     val installed = db.translations
-    val entries = (library.catalog.orEmpty() + installed.filter { t -> library.catalog.orEmpty().none { it.id == t.id } }
-        .map { CatalogEntry(it.id, it.code, it.name, it.description, it.license, it.version, 999, null, 0, null, it.id == BibleDb.CORE_ID) })
+    val entries = library.catalog.map { e -> installed.firstOrNull { it.id == e.id && e.bundled }
+        ?.let { e.copy(name = it.name, description = it.description, license = it.license) } ?: e } +
+        installed.filter { t -> library.catalog.none { it.id == t.id } }.map {
+            CatalogEntry(it.id, it.code, it.name, it.language, it.description, it.license, it.attribution, "keep",
+                it.searchable, 999, "kjv", it.version, 0.0, "", null)
+        }
     Scaffold(topBar = { BlueBar({ Text("Translations") }, onBack = { state.screen = Screen.Reader }) }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
             item {
-                Text("Download the translations you want to read and compare. The list and the files come from GitHub; once " +
-                    "downloaded, a translation is stored on your phone and works offline.",
+                Text("Download the translations you want to read and compare. Each comes straight from its publisher " +
+                    "(eBible.org, or the Hebrew and Greek projects on GitHub) and is set up on your phone, where it " +
+                    "works offline.",
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = c.muted, fontSize = 14.sp)
                 library.error?.let { Text(it, Modifier.padding(horizontal = 18.dp, vertical = 4.dp), color = c.severity[2], fontSize = 14.sp) }
                 if (library.networkBlocked) OutlinedButton({
                     context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.fromParts("package", context.packageName, null)))
                 }, Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) { Text("Open app settings") }
-                if (library.catalog == null && library.error == null)
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp))
             }
             items(entries, key = { it.id }) { e ->
                 val have = db.installedVersion(e.id)
@@ -181,15 +174,15 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("${e.name} (${e.code})", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                            Text(listOfNotNull(if (e.size > 0) "%.1f MB".format(e.size / 1e6) else null, e.license)
+                            Text(listOfNotNull(if (e.sizeMb > 0) "%.1f MB from %s".format(e.sizeMb, e.host) else null, e.license)
                                 .joinToString(" · "), color = c.muted, fontSize = 13.sp)
                         }
                         Spacer(Modifier.width(12.dp))
                         when {
                             e.bundled -> Text("Built in", color = c.muted, fontSize = 14.sp)
                             p != null -> Text(if (p >= 1f) "Installing…" else "${(p * 100).toInt()}%", color = c.verseNumber)
-                            have == null -> Button({ library.download(e) }, enabled = e.file != null) { Text("Download") }
-                            e.file != null && have != e.version -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            have == null -> Button({ library.download(e) }, enabled = e.source != null) { Text("Download") }
+                            e.source != null && have != e.version -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton({ remove(db, state, e.id) }) { Text("Remove") }
                                 Button({ library.download(e) }) { Text("Update") }
                             }

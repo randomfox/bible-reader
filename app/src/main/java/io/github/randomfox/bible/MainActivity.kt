@@ -113,12 +113,12 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
     notice?.let { n ->
         androidx.compose.material3.AlertDialog({ notice = null },
             confirmButton = {
-                if (n.entry?.file != null) androidx.compose.material3.TextButton({
+                if (n.entry?.source != null) androidx.compose.material3.TextButton({
                     library.download(n.entry); notice = null; state.screen = Screen.Library
                 }) { androidx.compose.material3.Text("Download") }
                 else androidx.compose.material3.TextButton({ notice = null }) { androidx.compose.material3.Text("OK") }
             },
-            dismissButton = if (n.entry?.file != null) ({
+            dismissButton = if (n.entry?.source != null) ({
                 androidx.compose.material3.TextButton({ notice = null }) { androidx.compose.material3.Text("Not now") }
             }) else null,
             title = { androidx.compose.material3.Text(if (n.entry != null) "${n.entry.name} isn't downloaded" else "Unknown translation") },
