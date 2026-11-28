@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.repeatOnLifecycle
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -59,6 +65,21 @@ class Library(private val context: Context, private val db: BibleDb) {
     var networkBlocked by mutableStateOf(false)
         private set
 
+    /** The published Claude Translation pack, once [checkCt] has fetched ct.json. */
+    var ctLatest by mutableStateOf<CtRelease?>(null)
+        private set
+
+    /** Fetches ct.json (a few hundred bytes) to see whether a different Claude Translation is published. */
+    suspend fun checkCt() = withContext(Dispatchers.IO) {
+        try {
+            val o = JSONObject(get(CtPack.BASE + "ct.json").use { it.readBytes().decodeToString() })
+            ctLatest = CtRelease(o.getString("version"), o.getLong("size"), o.getString("sha256"), o.getInt("pack_format"))
+                .takeIf { it.format == BibleDb.PACK_FORMAT }
+        } catch (_: Exception) {
+            // Offline, or nothing published yet: the built-in copy stays, with no message.
+        }
+    }
+
     fun download(e: CatalogEntry) {
         val source = e.source ?: return
         if (progress[e.id] != null) return
@@ -66,7 +87,14 @@ class Library(private val context: Context, private val db: BibleDb) {
         scope.launch {
             val tmp = File(context.cacheDir, "${e.code}.download")
             try {
+                if (source == CtPack) {
+                    installCt(tmp) { progress[e.id] = it * 0.9f }
+                    error = null
+                    networkBlocked = false
+                    return@launch
+                }
                 val verses = when (source) {
+                    CtPack -> error("unreachable")
                     is Vpl -> {
                         fetch(source.url, tmp) { progress[e.id] = it * 0.8f }
                         val ids = db.books.associate { it.code to it.id }
@@ -91,6 +119,25 @@ class Library(private val context: Context, private val db: BibleDb) {
                 tmp.delete()
                 progress.remove(e.id)
             }
+        }
+    }
+
+    /** Downloads the published Claude Translation pack, checks its SHA-256 and installs it over the built-in copy. */
+    private fun installCt(tmp: File, onProgress: (Float) -> Unit) {
+        val ct = ctLatest ?: error("Couldn't find the published Claude Translation. Try again.")
+        val sha = MessageDigest.getInstance("SHA-256")
+        val raw = File(context.cacheDir, "CT.db")
+        try {
+            fetch(CtPack.BASE + "CT.db.gz", tmp) { onProgress(it) }
+            tmp.inputStream().use { input ->
+                val buf = ByteArray(1 shl 16)
+                while (true) { val n = input.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
+            }
+            check(sha.digest().joinToString("") { "%02x".format(it) } == ct.sha256) { "The download was damaged. Try again." }
+            GZIPInputStream(tmp.inputStream()).use { input -> raw.outputStream().use { input.copyTo(it, 1 shl 16) } }
+            db.install(raw)
+        } finally {
+            raw.delete()
         }
     }
 
@@ -147,6 +194,11 @@ class Library(private val context: Context, private val db: BibleDb) {
 fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
     val c = LocalBibleColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    // Ask whether a different Claude Translation is published, on open and whenever the screen comes back.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { library.checkCt() }
+    }
     val installed = db.translations
     val entries = library.catalog.map { e -> installed.firstOrNull { it.id == e.id && e.bundled }
         ?.let { e.copy(name = it.name, description = it.description, license = it.license) } ?: e } +
@@ -159,7 +211,7 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
             item {
                 Text("Download the translations you want to read and compare. Each comes straight from its publisher " +
                     "(eBible.org, or the Hebrew and Greek projects on GitHub) and is set up on your phone, where it " +
-                    "works offline.",
+                    "works offline. Opening this screen checks GitHub for a newer Claude Translation.",
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = c.muted, fontSize = 14.sp)
                 library.error?.let { Text(it, Modifier.padding(horizontal = 18.dp, vertical = 4.dp), color = c.severity[2], fontSize = 14.sp) }
                 if (library.networkBlocked) OutlinedButton({
@@ -179,8 +231,11 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
                         }
                         Spacer(Modifier.width(12.dp))
                         when {
-                            e.bundled -> Text("Built in", color = c.muted, fontSize = 14.sp)
                             p != null -> Text(if (p >= 1f) "Installing…" else "${(p * 100).toInt()}%", color = c.verseNumber)
+                            // Built in, but a different version is published: update it in place. It can't be removed.
+                            e.bundled -> library.ctLatest?.takeIf { have != null && it.version != have }
+                                ?.let { Button({ library.download(e) }) { Text("Update") } }
+                                ?: Text("Built in", color = c.muted, fontSize = 14.sp)
                             have == null -> Button({ library.download(e) }, enabled = e.source != null) { Text("Download") }
                             e.source != null && have != e.version -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton({ remove(db, state, e.id) }) { Text("Remove") }

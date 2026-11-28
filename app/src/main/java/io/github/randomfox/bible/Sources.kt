@@ -24,13 +24,26 @@ data class CatalogEntry(
     val sizeMb: Double,
     /** Host shown on the Translations screen. */
     val host: String,
-    /** How to fetch and read it, or null for the bundled Claude Translation. */
+    /** How to fetch and read it. */
     val source: Source?,
 ) {
-    val bundled get() = source == null
+    /** The Claude Translation: built into the APK, updatable from [CtPack], never removed. */
+    val bundled get() = source == CtPack
 }
 
 sealed interface Source
+
+/**
+ * The Claude Translation's own pack, published by scripts/publish_ct.sh in this repository's release
+ * "claude-translation" so the built-in copy can be updated without a new APK. ct.json gives its version, size and
+ * SHA-256. This is the project's own work, not a rehosted text.
+ */
+data object CtPack : Source {
+    const val BASE = "https://github.com/randomfox/bible-reader/releases/download/claude-translation/"
+}
+
+/** What ct.json says about the published Claude Translation pack. */
+data class CtRelease(val version: String, val size: Long, val sha256: String, val format: Int)
 
 /**
  * An eBible.org verse-per-line text: a zip holding `<module>_vpl.txt`, one verse per line as `GEN 1:1 text`.
@@ -66,7 +79,7 @@ private const val EBIBLE = "Text from eBible.org (https://ebible.org/), which di
 /** The translations the app offers, in display order. Ids are fixed: they are saved in the app's settings. */
 val CATALOG = listOf(
     CatalogEntry(1, "CT", "Claude Translation", "en", "", "CC0 1.0 (public domain dedication)", "", "keep", true, 0,
-        "original", "", 0.0, "", null),
+        "original", "", 0.0, "github.com", CtPack),
     CatalogEntry(2, "KJV", "King James Version", "en",
         "The Authorized Version of 1611, in the standard 1769 text. Words in italics were supplied by the translators.",
         "Public domain (Crown patent in the UK)",

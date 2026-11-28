@@ -6,6 +6,9 @@ bible.sqlite comes from the Claude Translation repository (https://github.com/ra
 the translation, its notes on the KJV and its book notes. scripts/fetch_sources.sh downloads it, at a pinned commit,
 to cache/sources/bible.sqlite. The output is app/src/main/assets/core.db, with its content version in core.version.
 
+With --publish it also writes dist/CT.db.gz and dist/ct.json (version, size, SHA-256, pack_format), which
+scripts/publish_ct.sh uploads so installed apps can update the built-in copy without a new APK.
+
 The other translations are not built here: the app downloads them from their publishers and reads them on the
 phone (app/src/main/java/io/github/randomfox/bible/Sources.kt), into the same tables.
 
@@ -18,12 +21,18 @@ Pack tables (the app's library database has the same ones, plus an FTS4 table pe
   verse_keys    verse_id, book_id, kjv_chapter, kjv_verse.  How the same verse is matched across translations
   notes         differences from the KJV, keyed by KJV reference
   book_notes    notes on a book
+  note_spans    notes that cover a passage of several verses: the note sits at the first KJV verse and applies
+                to every verse up to end_chapter:end_verse. A separate table, so apps older than 0.5.0, which
+                copy only the tables above, still install the pack and simply ignore it.
 
 The translation keeps its own (Hebrew Bible and SBL Greek New Testament) verse numbering; verse_keys tie every
 verse to one or more KJV references.
 """
+import gzip
 import hashlib
+import json
 import pathlib
+import shutil
 import sqlite3
 import sys
 from dataclasses import dataclass, field
@@ -56,6 +65,8 @@ CREATE TABLE notes (
   confidence TEXT, context TEXT, note TEXT NOT NULL);
 CREATE TABLE book_notes (translation_id INTEGER NOT NULL, book_id INTEGER NOT NULL,
   first_chapter INTEGER NOT NULL, last_chapter INTEGER NOT NULL, text TEXT NOT NULL);
+CREATE TABLE note_spans (translation_id INTEGER NOT NULL, book_id INTEGER NOT NULL,
+  kjv_chapter INTEGER NOT NULL, kjv_verse INTEGER NOT NULL, end_chapter INTEGER NOT NULL, end_verse INTEGER NOT NULL);
 """
 
 
@@ -74,6 +85,7 @@ class Translation:
     verses: list = field(default_factory=list)
     notes: list = field(default_factory=list)       # dict rows, keyed by KJV reference
     book_notes: list = field(default_factory=list)  # (book_id, first, last, markdown)
+    spans: list = field(default_factory=list)       # (book_id, kjv_chapter, kjv_verse, end_chapter, end_verse)
 
 
 def _keys(src, table_filter=""):
@@ -108,6 +120,8 @@ def load_ft(src, meta):
         t.notes.append(d)
     t.book_notes = list(src.execute("SELECT book_id, first_chapter, last_chapter, markdown FROM book_notes "
                                     "ORDER BY book_id, first_chapter"))
+    t.spans = list(src.execute("SELECT book_id, kjv_chapter, kjv_verse, end_kjv_chapter, end_kjv_verse FROM spans "
+                               "ORDER BY book_id, kjv_chapter, kjv_verse"))
     return t
 
 
@@ -131,6 +145,9 @@ def write_pack(t, sort, books, out):
         h.update(repr(sorted(d.items())).encode())
     db.executemany("INSERT INTO book_notes VALUES (?,?,?,?,?)", [(t.id, *bn) for bn in t.book_notes])
     h.update(repr(t.book_notes).encode())
+    db.executemany("INSERT INTO note_spans VALUES (?,?,?,?,?,?)", [(t.id, *s) for s in t.spans])
+    if t.spans:  # hashed only when present, so packs without spans keep their version
+        h.update(repr(t.spans).encode())
     version = h.hexdigest()[:12]
     db.execute("INSERT INTO translations VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                (t.id, t.code, t.name, t.language, t.description, t.license, t.attribution, t.markup,
@@ -158,6 +175,16 @@ def main():
     version = write_pack(t, 0, books, assets / "core.db")
     (assets / "core.version").write_text(version)
     print(f"{t.code:8} {len(t.verses):6} verses  version {version}")
+    if "--publish" in sys.argv[1:]:
+        dist = ROOT / "dist"
+        dist.mkdir(exist_ok=True)
+        gz = dist / "CT.db.gz"
+        with open(assets / "core.db", "rb") as f, gzip.GzipFile(gz, "wb", mtime=0) as g:
+            shutil.copyfileobj(f, g)
+        data = gz.read_bytes()
+        (dist / "ct.json").write_text(json.dumps({"version": version, "size": len(data), "pack_format": PACK_FORMAT,
+                                                  "sha256": hashlib.sha256(data).hexdigest()}, indent=1) + "\n")
+        print(f"         {gz} {len(data) / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

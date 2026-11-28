@@ -5,8 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CT_REPO=randomfox/bible-translation
-CT_COMMIT=44fdb6f4b652521a33a6bb19e62a9b46d8fb6d62
-CT_SHA256=4998dab49b5a16a7521d7ddaa892900df1f4d143ab7b8035eef19928a6e72df4
+CT_COMMIT=1ceff90800aee6caafbf2302bb8301f59bb47251
+CT_SHA256=80170389aef75e2cfd822cafeaafebcfc6b823250e7a5222148ed5a2e30e928a
 SRC=cache/sources
 mkdir -p "$SRC"
 if [ ! -f "$SRC/bible.sqlite" ]; then
