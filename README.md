@@ -109,9 +109,11 @@ The app has the `INTERNET` permission and uses it only to download translations:
 
 ## How translations are stored and downloaded
 
-- The app keeps one writable library database (`library.db`). Every translation's verses go into the same tables, with the layout described at the top of `scripts/app_db.py`. A verse's id is `translation_id × 10,000,000 + n`, so translations never collide. Translation ids are fixed and saved in the app's settings, so never change or reuse one.
-- **The Claude Translation** is bundled in the APK as `assets/core.db`, built by `scripts/app_db.py`, with its content hash in `assets/core.version`. The app installs it on first run and when an APK update brings a new version.
-- **Updating the Claude Translation without a new APK:** `scripts/publish_ct.sh` publishes the same pack as `CT.db.gz`, with its version, size and SHA-256 in `ct.json`, in this repository's release [`claude-translation`](https://github.com/randomfox/bible-reader/releases/tag/claude-translation). When the Translations screen opens, the app fetches `ct.json`, and if the version differs from the installed one the CT row shows **Update** instead of "Built in". The download is checked against its SHA-256 and installed in place; the app keeps it until a later APK update brings a newer bundled version. The CT can't be removed. So after changing the translation, bump `CT_COMMIT` and `CT_SHA256` in `scripts/fetch_sources.sh`, delete `cache/sources/bible.sqlite`, and run `scripts/publish_ct.sh`.
+- The app keeps one writable library database (`library.db`). Every translation's verses go into the same tables, with the layout described at the top of the Claude Translation repository's [`scripts/pack.py`](https://github.com/randomfox/bible-translation/blob/master/scripts/pack.py). A verse's id is `translation_id × 10,000,000 + n`, so translations never collide. Translation ids are fixed and saved in the app's settings, so never change or reuse one.
+- **The Claude Translation** comes from its own repository's GitHub releases. There, `scripts/pack.py` builds it as a pack and `scripts/release.sh` publishes it as a release tagged `ct-<version>`, with `CT.db.gz` and `ct.json` (version, size, SHA-256 and download URL). The version is a hash of the pack's contents.
+  - **In the APK:** the build bundles the [latest release](https://github.com/randomfox/bible-translation/releases/latest) as `assets/core.db`, with its version in `assets/core.version`. The app installs it on first run and when an APK update brings a new version.
+  - **Without a new APK:** when the Translations screen opens, the app fetches `ct.json` from the latest release. If its version differs from the installed one, the CT row shows **Update** instead of "Built in". The download comes only from that repository's releases, is checked against its SHA-256 and is installed in place. The app keeps it until an APK update brings a newer bundled version. The CT can't be removed.
+  - So to publish a change to the translation, commit and push it there and run its `scripts/release.sh`. Phones see **Update**, and the next Bible Reader build bundles it.
 - **The other translations** are listed in `Sources.kt`, with where each comes from and how to read it. **Download** fetches the publisher's file, reads it on the phone (`SourceReader`), links each verse to its KJV references, and copies the rows in, building a search index for English texts.
   - eBible.org's verse-per-line texts use KJV numbering, so each verse's key is its own reference. The WEB's Romans doxology, at 14:24–26, is keyed to KJV 16:25–27.
   - The Hebrew & Greek is read from the OSHB XML and the SBLGNT text files the same way the Claude Translation's source text was: morpheme slashes and variant signs removed, a ketiv marked `(K)` and followed by `[Q: qere]`, and Romans 16:25–27 added from the SBLGNT apparatus. It shares the Claude Translation's numbering, so it takes the Claude Translation's keys.
@@ -120,9 +122,15 @@ The app has the `INTERNET` permission and uses it only to download translations:
 
 ## Building
 
-You need JDK 17 or later, the Android SDK (platform 36), Python 3 and curl. Before compiling, the build runs `scripts/fetch_sources.sh`, which downloads `bible.sqlite` from the [Claude Translation repository](https://github.com/randomfox/bible-translation) at the commit pinned in that script (about 20 MB, checked against its SHA-256) into `cache/sources/`. It then runs `scripts/app_db.py`, which builds `app/src/main/assets/core.db` from it. To build from a local copy of the translation instead, put that `bible.sqlite` at `cache/sources/bible.sqlite`.
+You need JDK 17 or later, the Android SDK (platform 36), Python 3 and curl. Before compiling, the build runs `scripts/fetch_ct.sh`, which checks the [latest Claude Translation release](https://github.com/randomfox/bible-translation/releases/latest) and, if it is newer than the copy in `app/src/main/assets/`, downloads its `CT.db.gz` (about 2 MB), checks its SHA-256 and unpacks it there. Offline, the build keeps the copy it has.
 
-To take a new version of the Claude Translation, set `CT_COMMIT` and `CT_SHA256` in `scripts/fetch_sources.sh` and delete `cache/sources/bible.sqlite`.
+To try a translation change before releasing it, build its pack in a checkout of the Claude Translation repository and point the build at it:
+
+```bash
+(cd ../bible-translation && python3 -I scripts/pack.py)
+CT_DIR=../bible-translation/dist ./gradlew :app:assembleDebug
+```
+
 
 To build the app:
 

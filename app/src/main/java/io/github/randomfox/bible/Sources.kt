@@ -34,16 +34,18 @@ data class CatalogEntry(
 sealed interface Source
 
 /**
- * The Claude Translation's own pack, published by scripts/publish_ct.sh in this repository's release
- * "claude-translation" so the built-in copy can be updated without a new APK. ct.json gives its version, size and
- * SHA-256. This is the project's own work, not a rehosted text.
+ * The Claude Translation's own pack, from the latest release of its repository (published there by
+ * scripts/release.sh as ct-<version>), so the built-in copy can be updated without a new APK. ct.json gives the
+ * pack's version, size, SHA-256 and the URL of that release's CT.db.gz.
  */
 data object CtPack : Source {
-    const val BASE = "https://github.com/randomfox/bible-reader/releases/download/claude-translation/"
+    const val LATEST = "https://github.com/randomfox/bible-translation/releases/latest/download/ct.json"
+    /** Packs are only downloaded from this repository's releases, whatever ct.json says. */
+    const val RELEASES = "https://github.com/randomfox/bible-translation/releases/download/"
 }
 
-/** What ct.json says about the published Claude Translation pack. */
-data class CtRelease(val version: String, val size: Long, val sha256: String, val format: Int)
+/** What ct.json says about the latest Claude Translation release. */
+data class CtRelease(val version: String, val size: Long, val sha256: String, val format: Int, val url: String)
 
 /**
  * An eBible.org verse-per-line text: a zip holding `<module>_vpl.txt`, one verse per line as `GEN 1:1 text`.

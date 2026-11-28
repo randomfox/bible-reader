@@ -69,12 +69,12 @@ class Library(private val context: Context, private val db: BibleDb) {
     var ctLatest by mutableStateOf<CtRelease?>(null)
         private set
 
-    /** Fetches ct.json (a few hundred bytes) to see whether a different Claude Translation is published. */
+    /** Fetches ct.json from the latest Claude Translation release (a few hundred bytes) to see whether it differs. */
     suspend fun checkCt() = withContext(Dispatchers.IO) {
         try {
-            val o = JSONObject(get(CtPack.BASE + "ct.json").use { it.readBytes().decodeToString() })
-            ctLatest = CtRelease(o.getString("version"), o.getLong("size"), o.getString("sha256"), o.getInt("pack_format"))
-                .takeIf { it.format == BibleDb.PACK_FORMAT }
+            val o = JSONObject(get(CtPack.LATEST).use { it.readBytes().decodeToString() })
+            ctLatest = CtRelease(o.getString("version"), o.getLong("size"), o.getString("sha256"), o.getInt("pack_format"),
+                o.getString("url")).takeIf { it.format == BibleDb.PACK_FORMAT && it.url.startsWith(CtPack.RELEASES) }
         } catch (_: Exception) {
             // Offline, or nothing published yet: the built-in copy stays, with no message.
         }
@@ -128,7 +128,7 @@ class Library(private val context: Context, private val db: BibleDb) {
         val sha = MessageDigest.getInstance("SHA-256")
         val raw = File(context.cacheDir, "CT.db")
         try {
-            fetch(CtPack.BASE + "CT.db.gz", tmp) { onProgress(it) }
+            fetch(ct.url, tmp) { onProgress(it) }
             tmp.inputStream().use { input ->
                 val buf = ByteArray(1 shl 16)
                 while (true) { val n = input.read(buf); if (n < 0) break; sha.update(buf, 0, n) }

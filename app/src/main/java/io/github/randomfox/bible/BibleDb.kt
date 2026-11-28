@@ -40,8 +40,8 @@ data class SearchHit(val translationId: Int, val verse: Verse)
 
 /**
  * The app's library: one writable SQLite database holding every installed translation. Each translation
- * is installed from one of two places: the Claude Translation from the "pack" bundled in the APK (see
- * scripts/app_db.py), the rest from their publishers' own files, read on the phone (see Library.kt and Sources.kt).
+ * is installed from one of two places: the Claude Translation from a "pack" (bundled in the APK, or a newer release
+ * of the Claude Translation repository, whose scripts/pack.py builds it), the rest from their publishers' own files, read on the phone (see Library.kt and Sources.kt).
  * Removing a translation deletes its rows.
  */
 class BibleDb private constructor(private val db: SQLiteDatabase) {
@@ -362,7 +362,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         /**
          * Opens the library, creating it on first run (or after a schema change) and installing the
          * bundled Claude Translation when none is installed or when the APK brings a new version of it.
-         * A newer CT downloaded from the claude-translation release is kept until the next APK update.
+         * A newer CT downloaded from a Claude Translation release is kept until the next APK update.
          */
         suspend fun open(context: Context): BibleDb = withContext(Dispatchers.IO) {
             context.getDatabasePath("bible.db").let { if (it.exists()) context.deleteDatabase("bible.db") }  // 0.1 layout
@@ -382,7 +382,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             val lib = BibleDb(sql)
             val bundled = context.assets.open("core.version").use { it.readBytes().decodeToString().trim() }
             // The bundled version this app last saw. If it hasn't changed, an installed CT that differs from
-            // it was downloaded from the claude-translation release (Translations → Update) and must not be replaced.
+            // it was downloaded from a Claude Translation release (Translations → Update) and must not be replaced.
             val seenFile = File(context.filesDir, "core.bundled")
             val seen = runCatching { seenFile.readText().trim() }.getOrNull()
             val installed = lib.installedVersion(CORE_ID)
