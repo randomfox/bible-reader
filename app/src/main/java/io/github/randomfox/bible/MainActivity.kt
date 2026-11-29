@@ -58,6 +58,8 @@ sealed interface Screen {
     data class BookInfo(val book: Int) : Screen
     data object Search : Screen
     data object About : Screen
+    /** What the marks on and in a verse mean; [back] is the screen it was opened from. */
+    data class Markings(val back: Screen) : Screen
     data object Library : Screen
     data object MyNotes : Screen
     /** Editing a note ([noteId] null for a new one) on a verse given by KJV key and by the reading translation's ref. */
@@ -134,6 +136,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
         state.screen = when (val s = state.screen) {
             is Screen.Chapters -> Screen.Books(db.book(s.book).nt)
             is Screen.BookInfo -> Screen.Chapters(s.book)
+            is Screen.Markings -> s.back
             else -> Screen.Reader
         }
     }
@@ -144,6 +147,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
         is Screen.BookInfo -> BookInfoScreen(db, state, s.book)
         Screen.Search -> SearchScreen(db, state)
         Screen.About -> AboutScreen(db, state)
+        is Screen.Markings -> MarkingsScreen(state, s.back)
         Screen.Library -> LibraryScreen(db, state, library)
         Screen.MyNotes -> MyNotesScreen(db, state)
         is Screen.EditNote -> NoteEditorScreen(db, state, s)

@@ -51,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -294,12 +295,10 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 "ads or tracking. The publisher sees your IP address, as with any download. Reading, comparing, " +
                 "notes and search work offline.",
                 Modifier.padding(top = 4.dp), lineHeight = 21.sp)
-            Text("A dot after a verse marks a recorded difference: light for a nuance, amber for a notable change, " +
-                "red for a major one. A purple ◆ marks a contested passage, where scholars still debate the reading: " +
-                "its note gives a confidence level and the other possible meanings. ✎ marks your own note. In a note's " +
-                "readings, a name in parentheses after a pronoun, as in \"he (Elhanan)\", says who is meant; it is not " +
-                "part of the text.",
-                Modifier.padding(top = 8.dp), lineHeight = 21.sp, color = c.muted)
+            TextButton({ state.screen = Screen.Markings(Screen.About) }, Modifier.padding(top = 4.dp),
+                contentPadding = PaddingValues(0.dp)) {
+                Text("What the dots, diamonds and brackets mean →")
+            }
             db.translations.forEach { t ->
                 HorizontalDivider(Modifier.padding(vertical = 16.dp), color = c.muted.copy(alpha = 0.25f))
                 Text("${t.name} (${t.code})", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)

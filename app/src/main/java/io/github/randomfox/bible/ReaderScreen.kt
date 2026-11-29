@@ -198,6 +198,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                             DropdownMenuItem({ Text("My notes") }, { menu = false; state.screen = Screen.MyNotes })
                             DropdownMenuItem({ Text("Download translations") }, { menu = false; state.screen = Screen.Library })
                             DropdownMenuItem({ Text("Text size") }, { menu = false; textSize = true })
+                            DropdownMenuItem({ Text("Verse markings") }, { menu = false; state.screen = Screen.Markings(Screen.Reader) })
                             DropdownMenuItem({ Text("About ${db.book(current.book).name}") },
                                 { menu = false; state.screen = Screen.BookInfo(current.book) })
                             DropdownMenuItem({ Text("About this app") }, { menu = false; state.screen = Screen.About })
@@ -340,20 +341,33 @@ private fun ChapterPage(
 }
 
 private fun verseLine(v: Verse, t: Translation, c: BibleColors): AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = c.verseNumber, fontWeight = FontWeight.Bold, fontSize = 0.68.em,
-        baselineShift = BaselineShift(0.25f), fontFamily = FontFamily.SansSerif)) { append("${v.verse} ") }
-    if (v.id == 0L) withStyle(SpanStyle(color = c.muted, fontStyle = FontStyle.Italic, fontSize = 0.85.em)) {
-        append("Not in the source text. The KJV has a verse here; tap for the note.")
-    } else append(renderText(v.text, t.italicBrackets))
-    if (v.hasUserNote) withStyle(SpanStyle(color = c.verseNumber, fontSize = 0.7.em, baselineShift = BaselineShift(0.3f))) {
-        append(" ✎")
-    }
+    verseNumber(v.verse, c)
+    if (v.id == 0L) missingVerse(c) else append(renderText(v.text, t.italicBrackets))
+    if (v.hasUserNote) userNoteMark(c)
     // A contested passage gets a purple diamond in place of the dot, whatever its severity.
-    if (v.contested) withStyle(SpanStyle(color = c.contested, fontSize = 0.7.em, baselineShift = BaselineShift(0.3f))) {
-        append(" ◆")
-    } else if (v.noteCount > 0) withStyle(SpanStyle(color = c.severity[(v.maxSeverity - 1).coerceIn(0, 2)],
-        fontSize = 0.6.em, baselineShift = BaselineShift(0.35f))) { append(" ●") }
+    if (v.contested) contestedMark(c) else if (v.noteCount > 0) differenceMark(c, v.maxSeverity)
 }
+
+// The marks a verse line can carry. The Verse markings screen draws its examples with these too.
+fun AnnotatedString.Builder.verseNumber(n: Int, c: BibleColors) = withStyle(SpanStyle(color = c.verseNumber,
+    fontWeight = FontWeight.Bold, fontSize = 0.68.em, baselineShift = BaselineShift(0.25f),
+    fontFamily = FontFamily.SansSerif)) { append("$n ") }
+
+fun AnnotatedString.Builder.missingVerse(c: BibleColors) =
+    withStyle(SpanStyle(color = c.muted, fontStyle = FontStyle.Italic, fontSize = 0.85.em)) {
+        append("Not in the source text. The KJV has a verse here; tap for the note.")
+    }
+
+fun AnnotatedString.Builder.userNoteMark(c: BibleColors) =
+    withStyle(SpanStyle(color = c.verseNumber, fontSize = 0.7.em, baselineShift = BaselineShift(0.3f))) { append(" ✎") }
+
+fun AnnotatedString.Builder.contestedMark(c: BibleColors) =
+    withStyle(SpanStyle(color = c.contested, fontSize = 0.7.em, baselineShift = BaselineShift(0.3f))) { append(" ◆") }
+
+/** [severity] is 1 (nuance), 2 (notable) or 3 (major). */
+fun AnnotatedString.Builder.differenceMark(c: BibleColors, severity: Int) =
+    withStyle(SpanStyle(color = c.severity[(severity - 1).coerceIn(0, 2)], fontSize = 0.6.em,
+        baselineShift = BaselineShift(0.35f))) { append(" ●") }
 
 private fun verseStyle(base: TextStyle, text: String, size: Int) = if (isHebrew(text))
     base.copy(textDirection = TextDirection.Rtl, fontSize = (size + 3).sp, lineHeight = (size * 1.9f).sp) else base
@@ -413,6 +427,9 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
                         fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.08.em)
                     if (notes.isEmpty()) Text("No difference from the KJV is recorded for this verse.", color = c.muted)
                     else notes.forEach { NoteCard(it) }
+                    TextButton({ onDismiss(); state.screen = Screen.Markings(Screen.Reader) }) {
+                        Text("What the verse markings mean")
+                    }
                 }
                 Spacer(Modifier.height(32.dp))
             }
