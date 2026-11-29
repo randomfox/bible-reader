@@ -108,6 +108,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
         AppState(context.getSharedPreferences("app", Context.MODE_PRIVATE), db, UserNotes(context.applicationContext))
     }
     val library = remember { Library(context.applicationContext, db) }
+    remember(db, state) { Player.attach(context, db, state) }
     var notice by remember { mutableStateOf<LinkNotice?>(null) }
     LaunchedEffect(link) {
         if (link == null) return@LaunchedEffect

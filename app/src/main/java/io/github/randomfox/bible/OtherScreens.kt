@@ -287,13 +287,16 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 "where the Claude Translation differs from the KJV, which reading the text most likely means, and why.",
                 Modifier.padding(top = 6.dp), lineHeight = 21.sp)
             Text("Internet use", Modifier.padding(top = 16.dp), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text("The app goes online only on the Translations screen. Opening it fetches a small file from GitHub " +
+            Text("The app goes online only on the Translations screen and when you listen to a recording. Opening the " +
+                "Translations screen fetches a small file from GitHub " +
                 "(github.com) to see whether a newer Claude Translation is published. Tapping Download or Update " +
                 "fetches that translation from its publisher: GitHub for the Claude Translation, eBible.org for the KJV, BSB, WEB, YLT and Textus Receptus, and the " +
                 "Open Scriptures Hebrew Bible and SBL Greek New Testament projects on GitHub " +
-                "(raw.githubusercontent.com) for the Hebrew and Greek. Nothing else is sent: no account, analytics, " +
-                "ads or tracking. The publisher sees your IP address, as with any download. Reading, comparing, " +
-                "notes and search work offline.",
+                "(raw.githubusercontent.com) for the Hebrew and Greek. Listening to a recording streams each chapter " +
+                "from its publisher as it plays: openbible.com for the BSB read by Bob Souer, eBible.org for the WEB " +
+                "read by Winfred Henson. The phone's own voice, which can read any English translation, works " +
+                "offline. Nothing else is sent: no account, analytics, ads or tracking. The publisher sees your IP " +
+                "address, as with any download. Reading, comparing, notes and search work offline.",
                 Modifier.padding(top = 4.dp), lineHeight = 21.sp)
             TextButton({ state.screen = Screen.Markings(Screen.About) }, Modifier.padding(top = 4.dp),
                 contentPadding = PaddingValues(0.dp)) {

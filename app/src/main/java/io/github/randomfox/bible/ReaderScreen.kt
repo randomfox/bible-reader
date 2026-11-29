@@ -31,6 +31,15 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -131,6 +140,16 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
     var textSize by remember { mutableStateOf(false) }
     var pickCompare by remember { mutableStateOf(false) }
     val others = state.compare.filter { it != tid && db.translations.any { t -> t.id == it } }
+    val context = LocalContext.current
+    // The notification with the controls needs this on Android 13+. Reading aloud works without it.
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun listen() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val ref = pages.getOrNull(pager.currentPage) ?: return
+        val from = if (ref.book == state.book && ref.chapter == state.chapter) state.readingVerse else 1
+        Player.start(translation, ref.book, ref.chapter, from)
+    }
 
     LaunchedEffect(pager, pages) {
         // drop(1): the first value is just the page the pager started on. If a link or jump changed the position
@@ -192,6 +211,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(menu, { menu = false }) {
+                            if (Player.canRead(translation)) DropdownMenuItem({ Text("Listen") }, { menu = false; listen() })
                             DropdownMenuItem({ Text("Translation") }, { menu = false; pickTranslation = true })
                             DropdownMenuItem({ Text(if (others.isEmpty()) "Compare translations" else "Compare translations ✓") },
                                 { menu = false; pickCompare = true })
@@ -213,6 +233,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                 ),
             )
         },
+        bottomBar = { if (Player.active) PlayerBar(db, state) },
     ) { pad ->
         HorizontalPager(pager, Modifier.padding(pad).fillMaxSize(), beyondViewportPageCount = 1,
             key = { pages[it].book * 1000 + pages[it].chapter }) { p ->
@@ -291,6 +312,17 @@ private fun ChapterPage(
             vs[(i - 1).coerceIn(0, vs.lastIndex)].verse   // item 0 is the chapter heading
         }.collect { state.readingVerse = it }
     }
+    // The verse being read aloud (phone voice) is highlighted and kept in view, unless the reader is scrolling.
+    val readingVerse = if (Player.active && Player.tid == translation.id && Player.book == ref.book &&
+        Player.chapter == ref.chapter) Player.verse else null
+    LaunchedEffect(readingVerse, isCurrent, vs) {
+        val v = readingVerse ?: return@LaunchedEffect
+        if (!isCurrent || list.isScrollInProgress) return@LaunchedEffect
+        val i = vs.indexOfFirst { it.verse == v }.takeIf { it >= 0 } ?: return@LaunchedEffect
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i + 1 }  // item 0 is the heading
+        if (item == null || item.offset < 0 || item.offset + item.size > list.layoutInfo.viewportEndOffset)
+            list.animateScrollToItem(i + 1)
+    }
     // A jumped-to verse stays highlighted for a moment, then fades back.
     LaunchedEffect(highlight) {
         if (highlight != null) { delay(2500); highlight = null }
@@ -318,6 +350,7 @@ private fun ChapterPage(
             val bg = when {
                 isSel -> c.selected
                 highlight == v.verse -> c.selected.copy(alpha = 0.6f)
+                readingVerse == v.verse -> c.selected.copy(alpha = 0.45f)
                 else -> androidx.compose.ui.graphics.Color.Transparent
             }
             val comparing = others.isNotEmpty()
@@ -429,6 +462,10 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
                     Text(t.name, color = c.muted, fontSize = 13.sp)
                 }
                 if (verse.id != 0L) {
+                    // A recording starts at the chapter's beginning (its verse timings aren't known); the phone's voice here.
+                    if (Player.canRead(t)) TextButton({ Player.start(t, verse.book, verse.chapter, verse.verse); onDismiss() }) {
+                        Text("Listen")
+                    }
                     TextButton({ clipboard.setText(AnnotatedString("$plain\n— $ref (${t.code})")); onDismiss() }) { Text("Copy") }
                     TextButton({
                         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -561,6 +598,59 @@ private fun TextSizeDialog(state: AppState, onDismiss: () -> Unit) {
             }
         })
 }
+
+/** The controls while the Bible is read aloud: previous chapter, play/pause, next chapter, what's playing, speed, stop. */
+@Composable
+private fun PlayerBar(db: BibleDb, state: AppState) {
+    val c = LocalBibleColors.current
+    val t = db.translation(Player.tid)
+    val hasRecording = Recording.forCode(t.code) != null && t.language == "en"
+    var voices by remember { mutableStateOf(false) }
+    Surface(color = c.bar, contentColor = c.onBar) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Player.previous() }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous chapter") }
+            IconButton({ Player.toggle() }) {
+                if (Player.loading) CircularProgressIndicator(Modifier.size(22.dp), color = c.onBar, strokeWidth = 2.dp)
+                else Icon(if (Player.playing) PauseIcon else Icons.Filled.PlayArrow, if (Player.playing) "Pause" else "Play")
+            }
+            IconButton({ Player.next() }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next chapter") }
+            Box(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable { if (hasRecording) voices = true else state.goTo(Player.book, Player.chapter, Player.verse) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)) {
+                    Text("${db.book(Player.book).name} ${Player.chapter}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                        maxLines = 1)
+                    Text((Player.error ?: (Player.recording?.reader ?: "Phone voice") + " · ${t.code}") +
+                        if (hasRecording && Player.error == null) " ▾" else "",
+                        fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, color = c.onBar.copy(alpha = 0.8f))
+                }
+                DropdownMenu(voices, { voices = false }) {
+                    Recording.forCode(t.code)?.let { r ->
+                        DropdownMenuItem({ Text("${r.reader}, recorded (${r.host})" + if (Player.recording != null) " ✓" else "") },
+                            { voices = false; if (Player.recording == null) Player.switchVoice() })
+                    }
+                    DropdownMenuItem({ Text("Phone voice, follows each verse" + if (Player.recording == null) " ✓" else "") },
+                        { voices = false; if (Player.recording != null) Player.switchVoice() })
+                    DropdownMenuItem({ Text("Go to ${db.book(Player.book).name} ${Player.chapter}") },
+                        { voices = false; state.goTo(Player.book, Player.chapter, Player.verse) })
+                }
+            }
+            TextButton({ Player.cycleSpeed() }) {
+                Text(if (Player.speed == 1f) "1×" else "${Player.speed}×", color = c.onBar)
+            }
+            IconButton({ Player.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+        }
+    }
+}
+
+/** Two bars. */
+val PauseIcon: ImageVector = ImageVector.Builder("Pause", 24.dp, 24.dp, 24f, 24f).apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(6f, 5f); horizontalLineTo(10f); verticalLineTo(19f); horizontalLineTo(6f); close()
+        moveTo(14f, 5f); horizontalLineTo(18f); verticalLineTo(19f); horizontalLineTo(14f); close()
+    }
+}.build()
 
 /** Two pages side by side: one solid (the text being read), one outlined (the one compared with it). */
 val CompareIcon: ImageVector = ImageVector.Builder("Compare", 24.dp, 24.dp, 24f, 24f).apply {

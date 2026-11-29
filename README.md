@@ -19,6 +19,10 @@ Bible Reader is an Android app for reading and comparing Bible translations. The
 - **Your own notes:** in a verse's Notes tab, tap **+ Add note**. Notes use Markdown: `# headings`, `**bold**`, `*italic*`, `- lists`, `1. numbered lists`, `> quotes`, `` `code` ``, `~~strike~~`, and `---` rules. The editor has a toolbar for these and a **Preview** tab. A ✎ after a verse marks your note. Notes are tied to the KJV verse key, so a note shows under the same verse in every translation. **⋮ → My notes** lists them all, jumps to any one, and **Share all** exports them as one Markdown document. They're stored in their own database (`user.db`), separate from the translations, so updating or removing a translation never touches them, and Android's backup includes them.
 - **Red letters:** the words of Jesus print in red in the Claude Translation, the KJV and the WEB, in the reader, under compared verses and in a verse's Compare tab. **⋮ → Words of Jesus in red** turns it off. The KJV and WEB are marked as eBible.org publishes them. The Claude Translation's marking is made in its own repository: its quotation marks set where each speech starts and ends, and the WEB's marking says who is speaking. The BSB and YLT files have no such marking.
 - **Verse markings** (⋮ → Verse markings, also linked from About and from every verse's Notes tab) explains each mark with a real verse: the dots, the ◆, ✎, missing verses, the Claude Translation's `[[ ]]` and `[ ]` brackets and capitalised pronouns, the KJV's italics, the Hebrew's ketiv and qere, and the references shown when compared verses are numbered differently, and red letters.
+- **Listen** (⋮ → Listen) reads the chapter aloud from the verse at the top of the screen and carries on into the next chapter. The reader follows along. A player bar at the bottom has previous and next chapter, play and pause, speed (0.75× to 1.5×) and stop. The same controls appear in a notification and on the lock screen, and it keeps playing with the screen off. It pauses for calls and when headphones are unplugged.
+  - **Recordings:** the BSB read by Bob Souer, from openbible.com, and the WEB read by Winfred Henson, from eBible.org. Both are public domain. Each chapter streams from its publisher as it plays, so a recording needs a connection. The recordings have no verse timings, so the reader doesn't highlight verses while one plays.
+  - **The phone's voice:** Android's text-to-speech engine can read any English translation, the Claude Translation included, offline. It reads one verse at a time, so the reader highlights the verse being read and keeps it in view. Brackets and paragraph signs aren't read aloud. For the BSB and WEB, tap the reader's name in the player bar to switch between the recording and the phone's voice.
+  - Android 13 and later asks once whether the app may show notifications, for the controls. Listening works either way.
 - **Search:** full text search of the English translations. Use quotes for an exact phrase.
 - **Other:** text size, notes on each book, and an About screen with each translation's licence and attribution.
 
@@ -100,14 +104,15 @@ Download the APK from the [latest release](https://github.com/randomfox/bible-re
 
 ## Internet use and privacy
 
-The app has the `INTERNET` permission and uses it only to download translations:
+The app has the `INTERNET` permission and uses it only to download translations and to stream recordings you choose to listen to:
 
-- **When:** only on the Translations screen (⋮ → Download translations). Opening it fetches one small file, `ct.json` from the Claude Translation's latest GitHub release, to see whether a newer Claude Translation is out. Tapping **Download** or **Update** fetches that translation. The list of translations is part of the app. Nothing runs in the background or at startup.
+- **When:** only on the Translations screen (⋮ → Download translations). Opening it fetches one small file, `ct.json` from the Claude Translation's latest GitHub release, to see whether a newer Claude Translation is out. Tapping **Download** or **Update** fetches that translation. The list of translations is part of the app. Listening to a recording streams each chapter while it plays. Nothing runs at startup, and nothing runs in the background except a recording you started.
 - **Where:** straight from each translation's publisher. Nothing is rehosted.
   - **eBible.org** for the KJV, BSB, WEB, YLT and Textus Receptus: one zip each. That's `https://ebible.org/Scriptures/<module>_usfm.zip` for the KJV and WEB, whose USFM edition marks the words of Jesus, and `<module>_vpl.zip` for the rest.
+  - **openbible.com** and **eBible.org** for recordings: one MP3 per chapter, streamed as it plays. The BSB read by Bob Souer is `https://openbible.com/audio/souer/BSB_<nn>_<Abc>_<nnn>.mp3`. For the WEB read by Winfred Henson, the app reads the book's folder listing at `https://ebible.org/eng-web/audio/` to find the chapter's file.
   - **raw.githubusercontent.com** for the Hebrew & Greek: the 39 books of the [Open Scriptures Hebrew Bible](https://github.com/openscriptures/morphhb) and the 27 books and the apparatus for Romans of the [SBL Greek New Testament](https://github.com/LogosBible/SBLGNT), at pinned commits.
 - **What is sent:** ordinary HTTPS requests for those files. There is no account, analytics, advertising, crash reporting or tracking, and nothing you read, write in your notes or search leaves the phone. The publisher sees your IP address, as with any download.
-- **Offline:** reading, comparing, notes and search need no connection. The Claude Translation is built in, and downloaded translations stay on the phone.
+- **Offline:** reading, comparing, notes, search and listening with the phone's voice need no connection. The Claude Translation is built in, and downloaded translations stay on the phone.
 
 ## How translations are stored and downloaded
 

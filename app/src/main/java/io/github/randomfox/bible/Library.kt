@@ -259,6 +259,7 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
 }
 
 private fun remove(db: BibleDb, state: AppState, id: Int) {
+    if (Player.active && Player.tid == id) Player.stop()
     if (state.translationId == id) { state.translationId = BibleDb.CORE_ID; state.chapter = 1; state.target = null }
     state.compare = state.compare - id
     state.save()
