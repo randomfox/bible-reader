@@ -95,6 +95,20 @@ fun MarkingsScreen(state: AppState, back: Screen) {
                     "WEB are marked as eBible.org publishes them. The BSB and YLT files have no such marking. Turn it " +
                     "off under ⋮ → Words of Jesus in red.")
 
+            Section("The Apocrypha")
+            Mark(buildAnnotatedString {
+                withStyle(SpanStyle(color = c.addition, fontWeight = FontWeight.SemiBold, fontSize = 0.6.em,
+                    letterSpacing = 0.08.em, fontFamily = FontFamily.SansSerif)) { append("ADDITION A: MORDECAI'S DREAM · FROM THE GREEK\n") }
+                verseNumber("11:2", c)
+                append("In the second year of the reign of Artexerxes the great…")
+            }, "Esther 1, KJV", "Green bar: an addition from the Greek",
+                "With ⋮ → Show the Apocrypha on, Quick Nav gets an Apocrypha tab, and its books come between the " +
+                    "Testaments, as in the KJV of 1611. Five of them belong inside other books in the Greek Bible, so " +
+                    "they are shown there, under a green heading with a bar down the left: the six additions to " +
+                    "Esther, the Prayer of Azariah and Song of the Three after Daniel 3:23, Susanna and Bel as Daniel " +
+                    "13 and 14, and Psalm 151. Their verses keep each translation's own numbering, such as the KJV's " +
+                    "11:2 for the Rest of Esther. Books a translation doesn't have are greyed out in the tab.")
+
             Section("In a note")
             Text(buildAnnotatedString {
                 append("Each note has a ")

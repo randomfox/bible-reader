@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
@@ -129,7 +130,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
     val c = LocalBibleColors.current
     val tid = state.translationId
     val translation = db.translation(tid)
-    val pages = remember(tid, db.translations) { db.chapters(tid) }  // db.translations changes after an install
+    val pages = remember(tid, db.translations, state.apocrypha) { db.chapters(tid, state.apocrypha) }  // db.translations changes after an install
     fun indexOf(book: Int, chapter: Int) = pages.indexOf(ChapterRef(book, chapter)).takeIf { it >= 0 }
         ?: pages.indexOfFirst { it.book == book }.coerceAtLeast(0)
     val pager = rememberPagerState(indexOf(state.book, state.chapter)) { pages.size }
@@ -178,7 +179,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                         }
                         Column(
                             Modifier.clip(RoundedCornerShape(50)).background(c.onBar.copy(alpha = 0.12f))
-                                .clickable { state.screen = Screen.Books(db.book(current.book).nt) }
+                                .clickable { state.screen = Screen.Books(db.book(current.book).tab) }
                                 .padding(horizontal = 14.dp, vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -195,7 +196,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                 },
                 navigationIcon = {
                     Row {
-                        IconButton({ state.screen = Screen.Books(db.book(current.book).nt) }) {
+                        IconButton({ state.screen = Screen.Books(db.book(current.book).tab) }) {
                             Icon(Icons.AutoMirrored.Filled.List, "Quick Nav")
                         }
                         // Chapter-wide comparison; shaded while other translations are shown.
@@ -220,6 +221,8 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                             DropdownMenuItem({ Text("Text size") }, { menu = false; textSize = true })
                             DropdownMenuItem({ Text(if (state.redLetters) "Words of Jesus in red ✓" else "Words of Jesus in red") },
                                 { menu = false; state.redLetters = !state.redLetters; state.save() })
+                            DropdownMenuItem({ Text(if (state.apocrypha) "Show the Apocrypha ✓" else "Show the Apocrypha") },
+                                { menu = false; state.apocrypha = !state.apocrypha; state.save() })
                             DropdownMenuItem({ Text("Verse markings") }, { menu = false; state.screen = Screen.Markings(Screen.Reader) })
                             DropdownMenuItem({ Text("About ${db.book(current.book).name}") },
                                 { menu = false; state.screen = Screen.BookInfo(current.book) })
@@ -286,9 +289,9 @@ private fun ChapterPage(
     val c = LocalBibleColors.current
     // db.translations is a new list after any install, so a translation updated while this page is open reloads.
     val data by produceState<Pair<List<Verse>, Map<Long, List<Pair<Translation, Verse>>>>?>(null, translation.id, ref, others,
-        state.notes.revision, db.translations) {
+        state.notes.revision, db.translations, state.apocrypha) {
         value = withContext(Dispatchers.IO) {
-            val v = db.chapter(translation.id, ref.book, ref.chapter)
+            val v = db.chapter(translation.id, ref.book, ref.chapter, state.apocrypha)
             val noteKeys = state.notes.keysInBook(ref.book)
             val keys = if (noteKeys.isEmpty()) emptyMap() else db.chapterKeys(translation.id, ref.book, ref.chapter)
             val marked = v.map { verse ->
@@ -309,16 +312,17 @@ private fun ChapterPage(
             val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
             val i = list.firstVisibleItemIndex +
                 if (first != null && list.firstVisibleItemScrollOffset > first.size / 2) 1 else 0
-            vs[(i - 1).coerceIn(0, vs.lastIndex)].verse   // item 0 is the chapter heading
+            // item 0 is the chapter heading; an addition counts as the chapter's verse before it
+            vs.subList(0, (i - 1).coerceIn(0, vs.lastIndex) + 1).lastOrNull { it.insert == null }?.verse ?: 1
         }.collect { state.readingVerse = it }
     }
     // The verse being read aloud (phone voice) is highlighted and kept in view, unless the reader is scrolling.
     val readingVerse = if (Player.active && Player.tid == translation.id && Player.book == ref.book &&
-        Player.chapter == ref.chapter) Player.verse else null
+        Player.chapter == ref.chapter) Player.verseId else null
     LaunchedEffect(readingVerse, isCurrent, vs) {
         val v = readingVerse ?: return@LaunchedEffect
         if (!isCurrent || list.isScrollInProgress) return@LaunchedEffect
-        val i = vs.indexOfFirst { it.verse == v }.takeIf { it >= 0 } ?: return@LaunchedEffect
+        val i = vs.indexOfFirst { it.id == v }.takeIf { it >= 0 } ?: return@LaunchedEffect
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i + 1 }  // item 0 is the heading
         if (item == null || item.offset < 0 || item.offset + item.size > list.layoutInfo.viewportEndOffset)
             list.animateScrollToItem(i + 1)
@@ -330,7 +334,7 @@ private fun ChapterPage(
     LaunchedEffect(vs, isCurrent, state.target, state.book, state.chapter) {
         val t = state.target
         if (isCurrent && t != null && ref.book == state.book && ref.chapter == state.chapter) {
-            val i = vs.indexOfFirst { it.verse >= t }
+            val i = vs.indexOfFirst { it.insert == null && it.verse >= t }
             if (i >= 0) list.scrollToItem(i + 1)
             highlight = t
             state.target = null
@@ -345,16 +349,26 @@ private fun ChapterPage(
                 Text("${ref.chapter}", color = c.verseNumber, fontSize = 40.sp, fontFamily = FontFamily.Serif)
             }
         }
-        itemsIndexed(vs, key = { _, v -> v.verse * 10 + if (v.id == 0L) 1 else 0 }) { _, v ->
+        itemsIndexed(vs, key = { _, v -> if (v.id == 0L) -v.verse.toLong() else v.id }) { _, v ->
             val isSel = selected?.let { it.verse == v.verse && it.chapter == v.chapter && it.book == v.book } == true
             val bg = when {
                 isSel -> c.selected
-                highlight == v.verse -> c.selected.copy(alpha = 0.6f)
-                readingVerse == v.verse -> c.selected.copy(alpha = 0.45f)
+                highlight == v.verse && v.insert == null -> c.selected.copy(alpha = 0.6f)
+                readingVerse == v.id -> c.selected.copy(alpha = 0.45f)
                 else -> androidx.compose.ui.graphics.Color.Transparent
             }
             val comparing = others.isNotEmpty()
+            // An addition from the Greek opens with its title, and its verses carry a bar down the left.
+            if (v.opensInsert) v.insert?.let { ins ->
+                Text("${ins.title.uppercase()} · FROM THE GREEK", Modifier.fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp),
+                    color = c.addition, fontSize = 11.sp, letterSpacing = 0.08.em, fontWeight = FontWeight.SemiBold)
+            }
             Column(Modifier.fillMaxWidth().background(bg).clickable { onTap(v) }
+                .then(if (v.insert != null) Modifier.drawBehind {
+                    drawRect(c.addition, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height),
+                        topLeft = androidx.compose.ui.geometry.Offset(6.dp.toPx(), 0f))
+                } else Modifier)
                 .padding(horizontal = 18.dp, vertical = if (comparing) 9.dp else 5.dp)) {
                 Text(verseLine(v, translation, c, state.redLetters), Modifier.fillMaxWidth(), style = verseStyle(bodyStyle, v.text, state.fontSize))
                 parallels[if (v.id == 0L) -v.verse.toLong() else v.id]?.forEach { (t, pv) ->
@@ -364,7 +378,8 @@ private fun ChapterPage(
                         withStyle(SpanStyle(color = c.muted, fontWeight = FontWeight.Bold, fontSize = 0.7.em,
                             fontFamily = FontFamily.SansSerif, letterSpacing = 0.05.em)) {
                             append(t.code)
-                            if (pv.chapter != v.chapter || pv.verse != v.verse) append(" ${pv.chapter}:${pv.verse}")
+                            if (pv.label != null) append(" ${pv.label}")
+                            else if (pv.chapter != v.chapter || pv.verse != v.verse || pv.book != v.book) append(" ${pv.chapter}:${pv.verse}")
                             append("  ")
                         }
                         append(renderText(pv.text, t.italicBrackets, pv.red, c.redIf(state.redLetters)))
@@ -377,7 +392,7 @@ private fun ChapterPage(
 }
 
 private fun verseLine(v: Verse, t: Translation, c: BibleColors, red: Boolean): AnnotatedString = buildAnnotatedString {
-    verseNumber(v.verse, c)
+    verseNumber(v.number(), c)
     if (v.id == 0L) missingVerse(c) else append(renderText(v.text, t.italicBrackets, v.red, c.redIf(red)))
     if (v.hasUserNote) userNoteMark(c)
     // A contested passage gets a purple diamond in place of the dot, whatever its severity.
@@ -385,7 +400,12 @@ private fun verseLine(v: Verse, t: Translation, c: BibleColors, red: Boolean): A
 }
 
 // The marks a verse line can carry. The Verse markings screen draws its examples with these too.
-fun AnnotatedString.Builder.verseNumber(n: Int, c: BibleColors) = withStyle(SpanStyle(color = c.verseNumber,
+/** How a verse is numbered on screen: its own label, its chapter too in an addition, otherwise just the verse. */
+fun Verse.number(): String = label ?: if (insert != null && insert.book == Apocrypha.ESG) "$chapter:$verse" else "$verse"
+
+fun AnnotatedString.Builder.verseNumber(n: Int, c: BibleColors) = verseNumber("$n", c)
+
+fun AnnotatedString.Builder.verseNumber(n: String, c: BibleColors) = withStyle(SpanStyle(color = c.verseNumber,
     fontWeight = FontWeight.Bold, fontSize = 0.68.em, baselineShift = BaselineShift(0.25f),
     fontFamily = FontFamily.SansSerif)) { append("$n ") }
 
@@ -452,7 +472,7 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
     val parallel = remember(verse) { db.parallel(verse) }
     val mine = remember(verse, state.notes.revision) { state.notes.forKeys(verse.book, db.keys(verse)) }
     var tab by remember { mutableIntStateOf(if (notes.isNotEmpty() || mine.isNotEmpty()) 1 else 0) }
-    val ref = "${db.book(verse.book).name} ${verse.chapter}:${verse.verse}"
+    val ref = "${db.book(verse.book).name} ${verse.label ?: "${verse.chapter}:${verse.verse}"}"
     val plain = verse.text.let { if (t.italicBrackets) it.replace("[", "").replace("]", "") else it }
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
         Column(Modifier.fillMaxWidth()) {

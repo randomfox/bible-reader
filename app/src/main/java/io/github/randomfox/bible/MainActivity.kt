@@ -53,7 +53,8 @@ class MainActivity : ComponentActivity() {
 
 sealed interface Screen {
     data object Reader : Screen
-    data class Books(val nt: Boolean) : Screen
+    /** Quick Nav's book list; [tab] 0 Old Testament, 1 New Testament, 2 Apocrypha. */
+    data class Books(val tab: Int) : Screen
     data class Chapters(val book: Int) : Screen
     data class BookInfo(val book: Int) : Screen
     data object Search : Screen
@@ -73,6 +74,8 @@ class AppState(private val prefs: android.content.SharedPreferences, db: BibleDb
     var book by mutableIntStateOf(prefs.getInt("book", 43))
     var chapter by mutableIntStateOf(prefs.getInt("chapter", 1))
     var fontSize by mutableIntStateOf(prefs.getInt("font", 19))
+    /** Show the Apocrypha: its books between the Testaments, and the Greek additions inside Esther, Daniel and Psalms. */
+    var apocrypha by mutableStateOf(prefs.getBoolean("apocrypha", false))
     /** Print the words of Jesus in red, where the translation marks them. */
     var redLetters by mutableStateOf(prefs.getBoolean("red", true))
     /** Translations shown under each verse for comparison (the reading translation is skipped). */
@@ -85,7 +88,8 @@ class AppState(private val prefs: android.content.SharedPreferences, db: BibleDb
     var searchQuery by mutableStateOf("")
 
     fun save() = prefs.edit().putInt("tid", translationId).putInt("book", book).putInt("chapter", chapter)
-        .putInt("font", fontSize).putString("compare", compare.joinToString(",")).putBoolean("red", redLetters).apply()
+        .putInt("font", fontSize).putString("compare", compare.joinToString(",")).putBoolean("red", redLetters)
+        .putBoolean("apocrypha", apocrypha).apply()
 
     /** Switches translation, staying on the verse being read (mapped through the KJV keys). */
     fun switchTranslation(db: BibleDb, newTid: Int) {
@@ -97,6 +101,11 @@ class AppState(private val prefs: android.content.SharedPreferences, db: BibleDb
     }
 
     fun goTo(book: Int, chapter: Int, verse: Int? = null) {
+        // A book shown inside another (the additions to Esther and Daniel, Psalm 151) opens where it is shown.
+        if (Apocrypha.isInline(book)) {
+            val (b, c) = Apocrypha.host(book, chapter, verse)
+            this.book = b; this.chapter = c; target = null; screen = Screen.Reader; save(); return
+        }
         this.book = book; this.chapter = chapter; target = verse; screen = Screen.Reader; save()
     }
 }
@@ -137,7 +146,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
     }
     BackHandler(state.screen != Screen.Reader && state.screen !is Screen.EditNote) {
         state.screen = when (val s = state.screen) {
-            is Screen.Chapters -> Screen.Books(db.book(s.book).nt)
+            is Screen.Chapters -> Screen.Books(db.book(s.book).tab)
             is Screen.BookInfo -> Screen.Chapters(s.book)
             is Screen.Markings -> s.back
             else -> Screen.Reader
@@ -145,7 +154,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
     }
     when (val s = state.screen) {
         Screen.Reader -> androidx.compose.runtime.key(state.translationId) { ReaderScreen(db, state) }
-        is Screen.Books -> BooksScreen(db, state, s.nt)
+        is Screen.Books -> BooksScreen(db, state, s.tab)
         is Screen.Chapters -> ChaptersScreen(db, state, s.book)
         is Screen.BookInfo -> BookInfoScreen(db, state, s.book)
         Screen.Search -> SearchScreen(db, state)

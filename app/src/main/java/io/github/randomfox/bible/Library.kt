@@ -103,11 +103,12 @@ class Library(private val context: Context, private val db: BibleDb) {
                     is Usfm -> {
                         fetch(source.url, tmp) { progress[e.id] = it * 0.8f }
                         tmp.inputStream().buffered().use { SourceReader.usfm(it, source, e.markup == "italic") }
+                            .let { if (source.apocrypha.containsKey("DAG")) Apocrypha.arrangeWeb(it) else it }
                     }
                     Original -> original { progress[e.id] = it * 0.9f }
                 }
                 // Publishers' files can change, so there is no checksum to compare; check the text is whole instead.
-                check(verses.size >= 7_900 && verses.map { it.book }.toSet().size >= 27) {
+                check(verses.size >= 7_900 && verses.map { it.book }.filter { it <= 66 }.toSet().size >= 27) {
                     "The file from ${e.host} didn't hold a whole text. Try again later."
                 }
                 progress[e.id] = 1f

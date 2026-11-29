@@ -60,7 +60,9 @@ data class Vpl(val module: String, val remap: Map<Triple<Int, Int, Int>, Pair<In
  * of Jesus (\wj), so the app can print them in red. The verse text comes out as in the VPL file (for the KJV, the same
  * verse for verse), with words the translators supplied in [brackets]. KJV numbering, as with [Vpl].
  */
-data class Usfm(val module: String, val remap: Map<Triple<Int, Int, Int>, Pair<Int, Int>> = emptyMap()) : Source {
+data class Usfm(val module: String, val remap: Map<Triple<Int, Int, Int>, Pair<Int, Int>> = emptyMap(),
+                /** USFM codes of the Apocrypha books to keep, with the book id each is read as. */
+                val apocrypha: Map<String, Int> = emptyMap()) : Source {
     val url get() = "https://ebible.org/Scriptures/${module}_usfm.zip"
 }
 
@@ -87,7 +89,9 @@ data object Original : Source {
  * the text the words of Jesus are, if the source marks them.
  */
 class SourceVerse(val book: Int, val chapter: Int, val verse: Int, val text: String, val keys: List<Pair<Int, Int>>,
-                  val red: List<IntRange> = emptyList())
+                  val red: List<IntRange> = emptyList(),
+                  /** How the verse is numbered where that differs from chapter:verse (the WEB's Greek additions). */
+                  val label: String? = null)
 
 private const val EBIBLE = "Text from eBible.org (https://ebible.org/), which distributes it as public domain."
 
@@ -97,11 +101,11 @@ val CATALOG = listOf(
         "original", "", 0.0, "github.com", CtPack),
     CatalogEntry(2, "KJV", "King James Version", "en",
         "The Authorized Version of 1611, in the standard 1769 text. Words in italics were supplied by the translators. " +
-            "The words of Jesus are in red, as eBible.org marks them.",
+            "The words of Jesus are in red, as eBible.org marks them. Includes the Apocrypha the KJV of 1611 printed.",
         "Public domain (Crown patent in the UK)",
         "King James Version (1769 text) courtesy of the CrossWire Bible Society and eBible.org, https://ebible.org/. " +
             "Public domain outside the UK; in the UK printing is under Crown letters patent.",
-        "italic", true, 1, "kjv", "usfm-1", 2.8, "ebible.org", Usfm("eng-kjv")),
+        "italic", true, 1, "kjv", "usfm-2", 2.8, "ebible.org", Usfm("eng-kjv", apocrypha = Apocrypha.USFM_IDS)),
     CatalogEntry(4, "BSB", "Berean Standard Bible", "en",
         "A modern, readable translation from the Hebrew, Aramaic and Greek (2016, revised 2023). Verses the oldest " +
             "manuscripts lack are left out.",
@@ -111,13 +115,14 @@ val CATALOG = listOf(
         "keep", true, 2, "kjv", "ebible-1", 4.3, "ebible.org", Vpl("engbsb")),
     CatalogEntry(5, "WEB", "World English Bible", "en",
         "A modern update of the American Standard Version of 1901, based on the Majority Text in the New Testament. " +
-            "The words of Jesus are in red, as eBible.org marks them.",
+            "The words of Jesus are in red, as eBible.org marks them. Includes the Apocrypha (deuterocanonical books).",
         "Public domain",
         "World English Bible. Public domain; \"World English Bible\" is a trademark of eBible.org. $EBIBLE",
         // The WEB prints the Romans doxology at 14:24-26 (as the Majority Text does); the KJV has it at 16:25-27.
-        "keep", true, 3, "kjv", "usfm-1", 3.2, "ebible.org",
+        "keep", true, 3, "kjv", "usfm-2", 3.2, "ebible.org",
         Usfm("eng-web", mapOf(Triple(45, 14, 24) to (16 to 25), Triple(45, 14, 25) to (16 to 26),
-            Triple(45, 14, 26) to (16 to 27)))),
+            Triple(45, 14, 26) to (16 to 27)),
+            apocrypha = Apocrypha.USFM_IDS + mapOf("ESG" to Apocrypha.WEB_ESG, "DAG" to Apocrypha.WEB_DAG))),
     CatalogEntry(6, "YLT", "Young's Literal Translation", "en",
         "Robert Young's very literal translation (1862, revised 1898), which keeps the Hebrew and Greek tenses and " +
             "word order where it can. Words in italics were supplied by the translator.",
@@ -327,7 +332,8 @@ private class UsfmBook(val src: Usfm, val italic: Boolean, val out: MutableList<
                 val k = m.groupValues[1]
                 if (k == "id") {
                     flush(); buf.setLength(0); spans.clear(); wj = -1; verse = 0; chapter = 0
-                    book = BOOKS.indexOf(m.groupValues[2].trim().substringBefore(' ')) + 1  // 0: not one of the 66
+                    val code = m.groupValues[2].trim().substringBefore(' ')
+                    book = (BOOKS.indexOf(code) + 1).takeIf { it > 0 } ?: src.apocrypha[code] ?: 0  // 0: skipped
                     continue
                 }
                 if (k == "c") {

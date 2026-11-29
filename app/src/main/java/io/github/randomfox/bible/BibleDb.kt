@@ -16,7 +16,11 @@ data class Translation(
     val version: String,
 )
 
-data class Book(val id: Int, val code: String, val abbrev: String, val name: String, val nt: Boolean)
+data class Book(val id: Int, val code: String, val abbrev: String, val name: String, val testament: String) {
+    val nt get() = testament == "NT"
+    /** The Quick Nav tab it is listed under: 0 Old Testament, 1 New Testament, 2 Apocrypha. */
+    val tab get() = when (testament) { "NT" -> 1; "AP" -> 2; else -> 0 }
+}
 
 data class ChapterRef(val book: Int, val chapter: Int)
 
@@ -28,6 +32,11 @@ data class Verse(
     val contested: Boolean = false,
     /** Where in [text] the words of Jesus are, for red letters. Empty where the translation doesn't mark them. */
     val red: List<IntRange> = emptyList(),
+    /** How the translation numbers this verse, where it isn't plain chapter:verse (Greek additions). */
+    val label: String? = null,
+    /** The Apocrypha addition this verse belongs to, when shown inside another book; [opensInsert] on its first. */
+    val insert: Apocrypha.Insert? = null,
+    val opensInsert: Boolean = false,
 )
 
 data class Note(
@@ -77,9 +86,10 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 // Packs built before 0.5.0 have no note_spans table.
                 if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='note_spans'") { 1 }.isNotEmpty())
                     db.execSQL("INSERT INTO note_spans SELECT * FROM p.note_spans")
-                // Packs built before 0.6.0 have no red_letters table.
-                if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='red_letters'") { 1 }.isNotEmpty())
-                    db.execSQL("INSERT INTO red_letters SELECT * FROM p.red_letters")
+                // Packs built before 0.6.0 have no red_letters table, and before 0.8.0 no verse_labels.
+                for (t in listOf("red_letters", "verse_labels"))
+                    if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name=?", t) { 1 }.isNotEmpty())
+                        db.execSQL("INSERT INTO $t SELECT * FROM p.$t")
                 if (db.list("SELECT searchable FROM p.translations") { it.getInt(0) }.single() == 1) {
                     db.execSQL("CREATE VIRTUAL TABLE fts_$tid USING fts4(content=\"\", text, tokenize=unicode61)")
                     db.execSQL("INSERT INTO fts_$tid (docid, text) SELECT id, text FROM verses WHERE translation_id=$tid")
@@ -104,6 +114,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             val verse = db.compileStatement("INSERT INTO verses VALUES (?,?,?,?,?,?)")
             val key = db.compileStatement("INSERT INTO verse_keys VALUES (?,?,?,?)")
             val red = db.compileStatement("INSERT INTO red_letters VALUES (?,?,?)")
+            val label = db.compileStatement("INSERT INTO verse_labels VALUES (?,?)")
             verses.forEachIndexed { n, v ->
                 val id = e.id.toLong() * VERSE_ID_BASE + n + 1
                 verse.bindLong(1, id); verse.bindLong(2, e.id.toLong()); verse.bindLong(3, v.book.toLong())
@@ -117,6 +128,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                     red.bindLong(1, id); red.bindLong(2, r.first.toLong()); red.bindLong(3, r.last + 1L)
                     red.executeInsert()
                 }
+                v.label?.let { label.bindLong(1, id); label.bindString(2, it); label.executeInsert() }
             }
             if (e.searchable) {
                 db.execSQL("CREATE VIRTUAL TABLE fts_${e.id} USING fts4(content=\"\", text, tokenize=unicode61)")
@@ -149,7 +161,8 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
 
     private fun deleteRows(tid: Int) {
         db.execSQL("DELETE FROM verse_keys WHERE verse_id IN (SELECT id FROM verses WHERE translation_id=$tid)")
-        db.execSQL("DELETE FROM red_letters WHERE verse_id BETWEEN ${tid * VERSE_ID_BASE} AND ${(tid + 1) * VERSE_ID_BASE - 1}")
+        for (t in listOf("red_letters", "verse_labels"))
+            db.execSQL("DELETE FROM $t WHERE verse_id BETWEEN ${tid * VERSE_ID_BASE} AND ${(tid + 1) * VERSE_ID_BASE - 1}")
         for (t in listOf("verses", "notes", "book_notes", "note_spans")) db.execSQL("DELETE FROM $t WHERE translation_id=$tid")
         db.execSQL("DELETE FROM translations WHERE id=$tid")
         db.execSQL("DROP TABLE IF EXISTS fts_$tid")
@@ -164,23 +177,70 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         private set
 
     private fun loadBooks() = db.list("SELECT id, code, abbrev, name, testament FROM books ORDER BY id") {
-        Book(it.getInt(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4) == "NT")
+        Book(it.getInt(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4))
     }
-    private val chapterCache = HashMap<Int, List<ChapterRef>>()
+    private val chapterCache = HashMap<Pair<Int, Boolean>, List<ChapterRef>>()
+
+    /** The books a translation has. */
+    fun bookIds(tid: Int): Set<Int> = db.list("SELECT DISTINCT book_id FROM verses WHERE translation_id=?", tid) { it.getInt(0) }.toSet()
 
     fun translation(id: Int) = translations.firstOrNull { it.id == id } ?: translations.first()
     fun installedVersion(id: Int) = translations.firstOrNull { it.id == id }?.version
     fun book(id: Int) = books[id - 1]
 
-    /** Every chapter of a translation, in canonical order. Chapter counts differ between numberings. */
-    fun chapters(tid: Int): List<ChapterRef> = synchronized(chapterCache) {
-        chapterCache.getOrPut(tid) {
-            db.list("SELECT DISTINCT book_id, chapter FROM verses WHERE translation_id=? ORDER BY book_id, chapter",
-                tid) { ChapterRef(it.getInt(0), it.getInt(1)) }
+    /**
+     * Every chapter of a translation, in reading order. Chapter counts differ between numberings. With [apocrypha],
+     * its books come between the Testaments, except those shown inside other books, which add Daniel 13 and 14 and
+     * Psalm 151 instead.
+     */
+    fun chapters(tid: Int, apocrypha: Boolean = false): List<ChapterRef> = synchronized(chapterCache) {
+        chapterCache.getOrPut(tid to apocrypha) {
+            val all = db.list("SELECT DISTINCT book_id, chapter FROM verses WHERE translation_id=?", tid) {
+                ChapterRef(it.getInt(0), it.getInt(1))
+            }
+            val list = if (!apocrypha) all.filter { it.book <= 66 } else {
+                val books = all.map { it.book }.toSet()
+                all.filter { !Apocrypha.isInline(it.book) } + Apocrypha.INSERTS
+                    .filter { it.book in books && (it.host to it.chapter) in Apocrypha.EXTRA_CHAPTERS }
+                    .map { ChapterRef(it.host, it.chapter) }
+            }
+            list.sortedWith(compareBy({ Apocrypha.order(it.book) }, { it.chapter }))
         }
     }
 
-    fun chapter(tid: Int, book: Int, chapter: Int): List<Verse> {
+    /** A chapter's verses; with [apocrypha], the additions the Greek Bible has in it, in their places. */
+    fun chapter(tid: Int, book: Int, chapter: Int, apocrypha: Boolean = false): List<Verse> {
+        val base = plainChapter(tid, book, chapter)
+        if (!apocrypha) return base
+        val blocks = Apocrypha.INSERTS.filter { it.host == book && it.chapter == chapter }
+            .map { it to insertVerses(tid, it) }.filter { it.second.isNotEmpty() }
+        if (blocks.isEmpty()) return base
+        val out = ArrayList<Verse>(base.size + blocks.sumOf { it.second.size })
+        fun place(after: Int) = blocks.filter { it.first.after == after }.forEach { out += it.second }
+        place(0)
+        for (v in base) { out += v; place(v.verse) }
+        // An addition placed after a verse this translation doesn't have goes at the end.
+        blocks.filter { b -> b.first.after != 0 && base.none { it.verse == b.first.after } }.forEach { out += it.second }
+        return out
+    }
+
+    /** The verses of an addition in a translation, found by their KJV keys. */
+    private fun insertVerses(tid: Int, ins: Apocrypha.Insert): List<Verse> {
+        val sub = "FROM notes n WHERE n.rowid IN (${noteIds("v.id")})"
+        return db.list(
+            "SELECT v.id, v.book_id, v.chapter, v.verse, v.text, l.label, (SELECT count(*) $sub), " +
+                "(SELECT max(n.severity) $sub), (SELECT count(n.confidence) $sub) FROM verses v " +
+                "LEFT JOIN verse_labels l ON l.verse_id = v.id WHERE v.translation_id=? AND v.id IN (SELECT verse_id " +
+                // Numbers in the SQL itself: bound arguments are text, which a computed value never equals.
+                "FROM verse_keys WHERE book_id=${ins.book} AND kjv_chapter*1000+kjv_verse BETWEEN " +
+                "${ins.from.first * 1000 + ins.from.second} AND ${ins.to.first * 1000 + ins.to.second}) ORDER BY v.id",
+            tid
+        ) { Verse(it.getLong(0), it.getInt(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(6), it.getInt(7),
+            contested = it.getInt(8) > 0, label = it.getStringOrNull(5), insert = ins) }
+            .withRed().mapIndexed { i, v -> if (i == 0) v.copy(opensInsert = true) else v }
+    }
+
+    private fun plainChapter(tid: Int, book: Int, chapter: Int): List<Verse> {
         val sub = "FROM notes n WHERE n.rowid IN (${noteIds("v.id")})"
         val verses = db.list(
             "SELECT v.id, v.verse, v.text, (SELECT count(*) $sub), (SELECT max(n.severity) $sub), " +
@@ -233,22 +293,27 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
      * verse it matches, so a verse split differently in another numbering is not repeated.
      */
     fun parallelChapter(tid: Int, verses: List<Verse>, others: List<Int>): Map<Long, List<Pair<Translation, Verse>>> {
-        if (others.isEmpty() || verses.isEmpty()) return emptyMap()
-        val v0 = verses.first()
+        val ids = verses.map { it.id }.filter { it > 0 }
+        if (others.isEmpty() || ids.isEmpty()) return emptyMap()
+        val v0 = verses.firstOrNull { it.insert == null } ?: verses.first()
+        val order = ids.withIndex().associate { (i, id) -> id to i }
         val rows = db.list(
-            "SELECT DISTINCT v1.id, v1.verse, v2.translation_id, v2.id, v2.chapter, v2.verse, v2.text FROM verses v1 " +
-                "JOIN verse_keys k1 ON k1.verse_id=v1.id JOIN verse_keys k2 ON k2.book_id=k1.book_id " +
+            "SELECT DISTINCT v1.id, v1.verse, v2.translation_id, v2.id, v2.book_id, v2.chapter, v2.verse, v2.text, l.label " +
+                "FROM verses v1 JOIN verse_keys k1 ON k1.verse_id=v1.id JOIN verse_keys k2 ON k2.book_id=k1.book_id " +
                 "AND k2.kjv_chapter=k1.kjv_chapter AND k2.kjv_verse=k1.kjv_verse JOIN verses v2 ON v2.id=k2.verse_id " +
-                "AND v2.translation_id IN (${others.joinToString(",")}) WHERE v1.translation_id=? AND v1.book_id=? " +
-                "AND v1.chapter=? ORDER BY v1.verse, v2.translation_id, v2.chapter, v2.verse", tid, v0.book, v0.chapter
-        ) { Triple(it.getLong(0) to it.getInt(1), it.getInt(2), Verse(it.getLong(3), v0.book, it.getInt(4), it.getInt(5), it.getString(6))) }
+                "AND v2.translation_id IN (${others.joinToString(",")}) LEFT JOIN verse_labels l ON l.verse_id=v2.id " +
+                "WHERE v1.id IN (${ids.joinToString(",")}) ORDER BY v2.translation_id, v2.id"
+        ) { Triple(it.getLong(0) to it.getInt(1), it.getInt(2), Verse(it.getLong(3), it.getInt(4), it.getInt(5), it.getInt(6),
+            it.getString(7), label = it.getStringOrNull(8))) }
+            .sortedBy { order[it.first.first] ?: 0 }
             .let { list -> val red = redLetters(list.map { it.third.id }); list.map { (p, t, v) -> Triple(p, t, red[v.id]?.let { v.copy(red = it) } ?: v) } }
         // A verse goes under the verse with the same reference if there is one (same numbering),
         // otherwise under the first verse it matches.
         val home = HashMap<Long, Long>()
         for ((p, _, v) in rows) {
             val (pid, pverse) = p
-            if (v.id !in home || (v.chapter == v0.chapter && v.verse == pverse)) home[v.id] = pid
+            // Additions are numbered differently in each translation, so they go under the first verse they match.
+            if (v.id !in home || (v.book <= 66 && v.chapter == v0.chapter && v.verse == pverse)) home[v.id] = pid
         }
         val seen = HashSet<Long>()
         val out = LinkedHashMap<Long, MutableList<Pair<Translation, Verse>>>()
@@ -323,11 +388,11 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             "ORDER BY chapter, verse LIMIT 1", tid, book, chapter, chapter, verse
     ) { it.getInt(0) to it.getInt(1) }.firstOrNull()
 
-    fun search(query: String, tid: Int, limit: Int = 500): List<SearchHit> {
+    fun search(query: String, tid: Int, limit: Int = 500, apocrypha: Boolean = false): List<SearchHit> {
         val match = ftsQuery(query) ?: return emptyList()
         return db.list(
             "SELECT v.id, v.book_id, v.chapter, v.verse, v.text FROM fts_$tid f JOIN verses v ON v.id=f.docid " +
-                "WHERE fts_$tid MATCH ? ORDER BY v.id LIMIT ?", match, limit
+                "WHERE fts_$tid MATCH ? ${if (apocrypha) "" else "AND v.book_id <= 66"} ORDER BY v.id LIMIT ?", match, limit
         ) { SearchHit(tid, Verse(it.getLong(0), it.getInt(1), it.getInt(2), it.getInt(3), it.getString(4))) }
     }
 
@@ -377,6 +442,8 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             // The words of Jesus, as [start, end) offsets into verses.text. Added in 0.6.0 the same way.
             "CREATE TABLE IF NOT EXISTS red_letters (verse_id INTEGER NOT NULL, start INTEGER NOT NULL, \"end\" INTEGER NOT NULL)",
             "CREATE INDEX IF NOT EXISTS red_letters_verse ON red_letters (verse_id)",
+            // How a verse is numbered where that isn't chapter:verse, e.g. the WEB's Greek additions. Added in 0.8.0.
+            "CREATE TABLE IF NOT EXISTS verse_labels (verse_id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
         )
 
         /**
@@ -411,6 +478,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 } finally { sql.endTransaction() }
             }
             SPANS_SCHEMA.forEach(sql::execSQL)
+            // The Apocrypha's books, so a translation that has them can be read whichever pack the books table came from.
+            for (b in Apocrypha.BOOKS) sql.execSQL("INSERT OR IGNORE INTO books VALUES (?,?,?,?,'AP',?)",
+                arrayOf<Any>(b.id, b.code, b.abbrev, b.name, b.chapters))
             val lib = BibleDb(sql)
             val bundled = context.assets.open("core.version").use { it.readBytes().decodeToString().trim() }
             // The bundled version this app last saw. If it hasn't changed, an installed CT that differs from

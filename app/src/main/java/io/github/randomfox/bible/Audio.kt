@@ -107,6 +107,9 @@ object Player {
     var chapter by mutableIntStateOf(0)
         private set
     /** The verse being read, with the phone's voice; null with a recording, whose verse timings aren't known. */
+    var verseId by mutableStateOf<Long?>(null)
+        private set
+    /** The chapter's own verse at or before the one being read, for going to it (additions have numbers of their own). */
     var verse by mutableStateOf<Int?>(null)
         private set
     /** The recording playing, or null for the phone's voice. */
@@ -177,13 +180,13 @@ object Player {
                 if (speed != 1f) m.playbackParams = m.playbackParams.setSpeed(speed)
                 playing = true; acquireWake(); changed()
             }
-        } else play(verse ?: 1)
+        } else play(verse ?: 1, verseId)
     }
 
     /** Stops reading and closes the player bar and notification. */
     fun stop() {
         stopSound()
-        active = false; playing = false; loading = false; verse = null; error = null
+        active = false; playing = false; loading = false; verse = null; verseId = null; error = null
         abandonFocus()
         app.stopService(Intent(app, PlaybackService::class.java))
         changed()
@@ -201,12 +204,12 @@ object Player {
     fun cycleSpeed() {
         speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 0.75f; else -> 1f }
         media?.takeIf { it.isPlaying }?.let { it.playbackParams = it.playbackParams.setSpeed(speed) }
-        if (recording == null && playing) play(verse ?: 1) else changed()
+        if (recording == null && playing) play(verse ?: 1, verseId) else changed()
     }
 
     private fun move(delta: Int) {
         val db = db ?: return
-        val pages = db.chapters(tid)
+        val pages = db.chapters(tid, state?.apocrypha == true)
         val i = pages.indexOf(ChapterRef(book, chapter))
         val to = pages.getOrNull(i + delta) ?: run { if (delta > 0) stop(); return }
         follow(to)
@@ -223,15 +226,16 @@ object Player {
         }
     }
 
-    private fun play(fromVerse: Int) {
+    private fun play(fromVerse: Int, fromId: Long? = null) {
         if (!requestFocus()) { error = "Another app is playing sound."; changed(); return }
         acquireWake()
-        val rec = recording
-        if (rec != null) playRecording(rec) else speak(fromVerse)
+        // The recordings have the 66 books only: Daniel 13-14, Psalm 151 and the Apocrypha are read by the phone's voice.
+        val rec = recording?.takeIf { book <= 66 && (book to chapter) !in Apocrypha.EXTRA_CHAPTERS }
+        if (rec != null) playRecording(rec) else speak(fromVerse, fromId)
     }
 
     private fun playRecording(rec: Recording) {
-        loading = true; playing = false; verse = null; changed()
+        loading = true; playing = false; verse = null; verseId = null; changed()
         val gen = ++generation
         job = scope.launch {
             val url = try {
@@ -256,7 +260,7 @@ object Player {
         }
     }
 
-    private fun speak(fromVerse: Int) {
+    private fun speak(fromVerse: Int, fromId: Long? = null) {
         val db = db ?: return
         val engine = tts
         if (engine == null || !ttsReady) {
@@ -268,33 +272,41 @@ object Player {
                     tts?.setAudioAttributes(attributes)
                     if (Locale.getDefault().language != "en") tts?.language = Locale.US
                     tts?.setOnUtteranceProgressListener(listener)
-                    if (active && loading) speak(fromVerse)
+                    if (active && loading) speak(fromVerse, fromId)
                 }
             }
             return
         }
-        verses = db.chapter(tid, book, chapter).filter { it.id != 0L }
-        val list = verses.filter { it.verse >= fromVerse }.ifEmpty { verses }
-        if (list.isEmpty()) { next(); return }
+        verses = db.chapter(tid, book, chapter, state?.apocrypha == true).filter { it.id != 0L }
+        if (verses.isEmpty()) { next(); return }
+        val start = (if (fromId != null) verses.indexOfFirst { it.id == fromId } else -1).takeIf { it >= 0 }
+            ?: verses.indexOfFirst { it.insert == null && it.verse >= fromVerse }.takeIf { it >= 0 } ?: 0
         val gen = ++generation
         engine.setSpeechRate(speed)
-        list.forEachIndexed { i, v ->
-            engine.speak(spoken(v.text), if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(),
-                "$gen:${v.verse}:${if (v == list.last()) "end" else ""}")
+        for (i in start..verses.lastIndex) {
+            engine.speak(spoken(verses[i].text), if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+                Bundle(), "$gen:$i:${if (i == verses.lastIndex) "end" else ""}")
         }
-        verse = list.first().verse; loading = false; playing = true; changed()
+        mark(start); loading = false; playing = true; changed()
     }
 
     private val listener = object : UtteranceProgressListener() {
-        override fun onStart(id: String) = main.post { mark(id)?.let { verse = it.first; changed() } }.let { }
-        override fun onDone(id: String) = main.post { mark(id)?.let { if (it.second) next() } }.let { }
+        override fun onStart(id: String) = main.post { parse(id)?.let { mark(it.first); changed() } }.let { }
+        override fun onDone(id: String) = main.post { parse(id)?.let { if (it.second) next() } }.let { }
         @Deprecated("Deprecated in Java")
-        override fun onError(id: String) = main.post { if (mark(id) != null) fail("The phone's voice stopped.") }.let { }
-        /** (verse, last in the chapter) for an utterance of the current playback, or null for an old one. */
-        private fun mark(id: String): Pair<Int, Boolean>? {
+        override fun onError(id: String) = main.post { if (parse(id) != null) fail("The phone's voice stopped.") }.let { }
+        /** (index in the chapter, last in the chapter) for an utterance of the current playback, or null for an old one. */
+        private fun parse(id: String): Pair<Int, Boolean>? {
             val p = id.split(":")
             return if (p.size == 3 && p[0].toIntOrNull() == generation && playing) p[1].toInt() to (p[2] == "end") else null
         }
+    }
+
+    /** Marks the [i]th verse of the chapter as the one being read. */
+    private fun mark(i: Int) {
+        val v = verses.getOrNull(i) ?: return
+        verseId = v.id
+        verse = verses.subList(0, i + 1).lastOrNull { it.insert == null }?.verse ?: 1
     }
 
     /** A verse as the phone's voice should say it: brackets and paragraph signs left out. */

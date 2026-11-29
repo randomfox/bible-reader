@@ -119,15 +119,18 @@ private fun StripLabel(text: String, modifier: Modifier = Modifier, selected: Bo
         textAlign = TextAlign.Center)
 
 @Composable
-fun BooksScreen(db: BibleDb, state: AppState, nt: Boolean) {
+fun BooksScreen(db: BibleDb, state: AppState, tab: Int) {
     val c = LocalBibleColors.current
-    val pager = rememberPagerState(if (nt) 1 else 0) { 2 }
+    val tabs = listOf("Old Testament", "New Testament") + if (state.apocrypha) listOf("Apocrypha") else emptyList()
+    val pager = rememberPagerState(tab.coerceAtMost(tabs.lastIndex)) { tabs.size }
+    // The Apocrypha books the reading translation has; the others are listed greyed out.
+    val have = remember(state.translationId, db.translations) { db.bookIds(state.translationId) }
     val scope = rememberCoroutineScope()
     Scaffold(topBar = { QuickNavBar(db, state, onBack = null) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             NavStrip {
                 Row(Modifier.fillMaxSize()) {
-                    listOf("Old Testament", "New Testament").forEachIndexed { i, label ->
+                    tabs.forEachIndexed { i, label ->
                         val sel = pager.currentPage == i
                         Box(Modifier.weight(1f).fillMaxHeight().clickable { scope.launch { pager.animateScrollToPage(i) } }) {
                             StripLabel(label, Modifier.align(Alignment.Center), sel)
@@ -139,15 +142,20 @@ fun BooksScreen(db: BibleDb, state: AppState, nt: Boolean) {
             HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
                 LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                    items(db.books.filter { it.nt == (page == 1) }, key = { it.id }) { b ->
+                    items(db.books.filter { it.tab == page }, key = { it.id }) { b ->
                         val here = b.id == state.book
+                        val missing = b.tab == 2 && b.id !in have
                         Text(b.name,
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                                .clickable { state.screen = Screen.Chapters(b.id) }
+                                .clickable(enabled = !missing) {
+                                    // A book shown inside another opens there; the rest list their chapters.
+                                    if (Apocrypha.isInline(b.id)) state.goTo(b.id, 1) else state.screen = Screen.Chapters(b.id)
+                                }
                                 .padding(horizontal = 8.dp, vertical = 13.dp),
                             fontSize = 16.sp, maxLines = 1, softWrap = false,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            color = if (here) c.verseNumber else MaterialTheme.colorScheme.onSurface,
+                            color = if (here) c.verseNumber else if (missing) c.muted.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.onSurface,
                             fontWeight = if (here) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
@@ -161,10 +169,10 @@ fun ChaptersScreen(db: BibleDb, state: AppState, bookId: Int) {
     val c = LocalBibleColors.current
     val book = db.book(bookId)
     val chapters = remember(state.translationId, bookId) {
-        db.chapters(state.translationId).filter { it.book == bookId }.map { it.chapter }
+        db.chapters(state.translationId, state.apocrypha).filter { it.book == bookId }.map { it.chapter }
     }
     val hasNotes = remember(state.translationId, bookId) { db.bookNotes(state.translationId, bookId).isNotEmpty() }
-    Scaffold(topBar = { QuickNavBar(db, state, onBack = { state.screen = Screen.Books(book.nt) }) }) { pad ->
+    Scaffold(topBar = { QuickNavBar(db, state, onBack = { state.screen = Screen.Books(book.tab) }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             NavStrip {
                 Box(Modifier.fillMaxSize()) {
@@ -221,7 +229,7 @@ fun SearchScreen(db: BibleDb, state: AppState) {
         val q = state.searchQuery
         if (q.trim().length < 2) { hits = null; return@LaunchedEffect }
         delay(250)
-        hits = withContext(Dispatchers.IO) { runCatching { db.search(q, tid) }.getOrDefault(emptyList()) }
+        hits = withContext(Dispatchers.IO) { runCatching { db.search(q, tid, apocrypha = state.apocrypha) }.getOrDefault(emptyList()) }
     }
     val words = Regex("[\\p{L}\\p{N}']+").findAll(state.searchQuery).map { it.value.lowercase() }.toList()
     Scaffold(topBar = { BlueBar({ Text("Search") }, onBack = { state.screen = Screen.Reader }) }) { pad ->
