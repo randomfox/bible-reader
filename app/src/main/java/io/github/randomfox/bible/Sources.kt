@@ -56,6 +56,15 @@ data class Vpl(val module: String, val remap: Map<Triple<Int, Int, Int>, Pair<In
 }
 
 /**
+ * An eBible.org USFM text: a zip of one .usfm file per book. Used instead of [Vpl] where the publisher marks the words
+ * of Jesus (\wj), so the app can print them in red. The verse text comes out as in the VPL file (for the KJV, the same
+ * verse for verse), with words the translators supplied in [brackets]. KJV numbering, as with [Vpl].
+ */
+data class Usfm(val module: String, val remap: Map<Triple<Int, Int, Int>, Pair<Int, Int>> = emptyMap()) : Source {
+    val url get() = "https://ebible.org/Scriptures/${module}_usfm.zip"
+}
+
+/**
  * The Hebrew and Greek texts the Claude Translation was made from: the Westminster Leningrad Codex from the
  * Open Scriptures Hebrew Bible and the SBL Greek New Testament, from their GitHub repositories at pinned commits.
  * They share the Claude Translation's numbering, so each verse takes the Claude Translation's keys.
@@ -73,8 +82,12 @@ data object Original : Source {
     val files get() = OT.map { "$OSHB$it.xml" } + NT.map { "${SBLGNT}sblgnt/text/$it.txt" } + "${SBLGNT}sblgntapp/text/Rom.txt"
 }
 
-/** One verse read from a source: its reference in the translation's own numbering, its text and its KJV keys. */
-class SourceVerse(val book: Int, val chapter: Int, val verse: Int, val text: String, val keys: List<Pair<Int, Int>>)
+/**
+ * One verse read from a source: its reference in the translation's own numbering, its text, its KJV keys and where in
+ * the text the words of Jesus are, if the source marks them.
+ */
+class SourceVerse(val book: Int, val chapter: Int, val verse: Int, val text: String, val keys: List<Pair<Int, Int>>,
+                  val red: List<IntRange> = emptyList())
 
 private const val EBIBLE = "Text from eBible.org (https://ebible.org/), which distributes it as public domain."
 
@@ -83,11 +96,12 @@ val CATALOG = listOf(
     CatalogEntry(1, "CT", "Claude Translation", "en", "", "CC0 1.0 (public domain dedication)", "", "keep", true, 0,
         "original", "", 0.0, "github.com", CtPack),
     CatalogEntry(2, "KJV", "King James Version", "en",
-        "The Authorized Version of 1611, in the standard 1769 text. Words in italics were supplied by the translators.",
+        "The Authorized Version of 1611, in the standard 1769 text. Words in italics were supplied by the translators. " +
+            "The words of Jesus are in red, as eBible.org marks them.",
         "Public domain (Crown patent in the UK)",
         "King James Version (1769 text) courtesy of the CrossWire Bible Society and eBible.org, https://ebible.org/. " +
             "Public domain outside the UK; in the UK printing is under Crown letters patent.",
-        "italic", true, 1, "kjv", "ebible-1", 4.9, "ebible.org", Vpl("eng-kjv")),
+        "italic", true, 1, "kjv", "usfm-1", 2.8, "ebible.org", Usfm("eng-kjv")),
     CatalogEntry(4, "BSB", "Berean Standard Bible", "en",
         "A modern, readable translation from the Hebrew, Aramaic and Greek (2016, revised 2023). Verses the oldest " +
             "manuscripts lack are left out.",
@@ -96,12 +110,13 @@ val CATALOG = listOf(
             "committee (2023). $EBIBLE",
         "keep", true, 2, "kjv", "ebible-1", 4.3, "ebible.org", Vpl("engbsb")),
     CatalogEntry(5, "WEB", "World English Bible", "en",
-        "A modern update of the American Standard Version of 1901, based on the Majority Text in the New Testament.",
+        "A modern update of the American Standard Version of 1901, based on the Majority Text in the New Testament. " +
+            "The words of Jesus are in red, as eBible.org marks them.",
         "Public domain",
         "World English Bible. Public domain; \"World English Bible\" is a trademark of eBible.org. $EBIBLE",
         // The WEB prints the Romans doxology at 14:24-26 (as the Majority Text does); the KJV has it at 16:25-27.
-        "keep", true, 3, "kjv", "ebible-1", 5.3, "ebible.org",
-        Vpl("eng-web", mapOf(Triple(45, 14, 24) to (16 to 25), Triple(45, 14, 25) to (16 to 26),
+        "keep", true, 3, "kjv", "usfm-1", 3.2, "ebible.org",
+        Usfm("eng-web", mapOf(Triple(45, 14, 24) to (16 to 25), Triple(45, 14, 25) to (16 to 26),
             Triple(45, 14, 26) to (16 to 27)))),
     CatalogEntry(6, "YLT", "Young's Literal Translation", "en",
         "Robert Young's very literal translation (1862, revised 1898), which keeps the Hebrew and Greek tenses and " +
@@ -147,6 +162,18 @@ object SourceReader {
                     out += SourceVerse(b, c, v, text, listOf(src.remap[Triple(b, c, v)] ?: (c to v)))
                 }
                 break
+            }
+        }
+        return out
+    }
+
+    /** Reads an eBible.org USFM zip. Books outside the 66 are skipped. [italic]: put supplied words (\add) in [brackets]. */
+    fun usfm(zip: InputStream, src: Usfm, italic: Boolean): List<SourceVerse> {
+        val out = ArrayList<SourceVerse>(32_000)
+        ZipInputStream(zip).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                if (e.name.endsWith(".usfm", ignoreCase = true)) UsfmBook(src, italic, out).read(z.bufferedReader().readText())
             }
         }
         return out
@@ -276,5 +303,120 @@ object SourceReader {
             }
         }
         return out
+    }
+}
+
+/**
+ * One USFM book, read verse by verse. Footnotes and cross references are dropped, and so are headings, titles and
+ * introductions, except a psalm's title, which joins verse 1 as in eBible.org's VPL files. Word-level markup (\w) keeps
+ * the word and drops its attributes. \wj ... \wj* marks the words of Jesus. scripts/usfm.py in the Claude Translation
+ * repository is the same reader in Python, checked against the VPL text.
+ */
+private class UsfmBook(val src: Usfm, val italic: Boolean, val out: MutableList<SourceVerse>) {
+    private var book = 0; private var chapter = 0; private var verse = 0
+    private val buf = StringBuilder()
+    private val spans = ArrayList<IntArray>()  // [start, end) in buf
+    private var wj = -1      // where an open \wj started in buf
+    private var note = 0     // depth inside footnotes and cross references
+    private var attr = false // inside \w ... \w*, where text after "|" is attributes
+
+    fun read(text: String) {
+        for (line in text.removePrefix("\uFEFF").lines()) {
+            val m = LINE_MARKER.matchEntire(line)
+            if (m != null) {
+                val k = m.groupValues[1]
+                if (k == "id") {
+                    flush(); buf.setLength(0); spans.clear(); wj = -1; verse = 0; chapter = 0
+                    book = BOOKS.indexOf(m.groupValues[2].trim().substringBefore(' ')) + 1  // 0: not one of the 66
+                    continue
+                }
+                if (k == "c") {
+                    flush(); buf.setLength(0); spans.clear(); verse = 0
+                    chapter = m.groupValues[2].trim().substringBefore(' ').toIntOrNull() ?: chapter
+                    continue
+                }
+                if (k in DROP) continue
+            }
+            buf.append(' ')
+            var pos = 0
+            for (vm in VERSE.findAll(line)) {
+                tokens(line.substring(pos, vm.range.first))
+                flush()
+                verse = vm.groupValues[1].toInt()
+                pos = vm.range.last + 1
+            }
+            tokens(line.substring(pos))
+        }
+        flush()
+    }
+
+    private fun tokens(seg: String) {
+        for (t in TOKEN.findAll(seg)) {
+            val txt = t.groups[2]?.value
+            if (txt != null) {
+                if (note == 0) buf.append(if (attr && '|' in txt) txt.substringBefore('|') else txt)
+                continue
+            }
+            when (val name = t.groupValues[1].trim().trimStart('+')) {
+                "f", "x", "fe" -> note++
+                "f*", "x*", "fe*" -> note = maxOf(0, note - 1)
+                else -> if (note == 0) when (name) {
+                    "w" -> attr = true
+                    "w*" -> attr = false
+                    "add" -> if (italic) buf.append('[')
+                    "add*" -> if (italic) buf.append(']')
+                    "wj" -> wj = buf.length
+                    "wj*" -> { if (wj >= 0) spans += intArrayOf(wj, buf.length); wj = -1 }
+                    else -> if (!name.endsWith("*") && name !in CHARACTER_STYLES) buf.append(' ')  // paragraphs, poetry
+                }
+            }
+        }
+    }
+
+    /** Ends the current verse. Text before verse 1 (a psalm's title) is kept for verse 1. */
+    private fun flush() {
+        if (book == 0 || verse == 0) return
+        if (wj >= 0) spans += intArrayOf(wj, buf.length)  // the words of Jesus run on into the next verse
+        // Collapse runs of spaces, keeping the span offsets in step.
+        val t = StringBuilder(buf.length)
+        val map = IntArray(buf.length + 1)
+        for (i in buf.indices) {
+            val ch = buf[i]
+            map[i] = t.length
+            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') { if (t.isNotEmpty() && t.last() != ' ') t.append(' ') }
+            else t.append(ch)
+        }
+        map[buf.length] = t.length
+        val text = t.toString().trimEnd()
+        val red = ArrayList<IntRange>()
+        for ((a0, b0) in spans.map { it[0] to it[1] }) {
+            var a = map[a0]; var b = minOf(map[b0], text.length)
+            while (a < b && text[a] == ' ') a++
+            while (b > a && text[b - 1] == ' ') b--
+            if (b <= a) continue
+            val last = red.lastOrNull()
+            if (last != null && (a <= last.last + 1 || text.substring(last.last + 1, a).isBlank())) red[red.lastIndex] = last.first until b
+            else red += a until b
+        }
+        if (text.isNotEmpty())
+            out += SourceVerse(book, chapter, verse, text, listOf(src.remap[Triple(book, chapter, verse)] ?: (chapter to verse)), red)
+        buf.setLength(0); spans.clear()
+        if (wj >= 0) wj = 0
+    }
+
+    companion object {
+        val BOOKS = ("GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM " +
+            "EZK DAN HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL " +
+            "1TH 2TH 1TI 2TI TIT PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD REV").split(" ")
+        /** Lines whose text isn't part of a verse: titles, headings, introductions, speaker labels. */
+        val DROP = setOf("ide", "h", "toc1", "toc2", "toc3", "mt", "mt1", "mt2", "mt3", "ms", "ms1", "ms2", "s", "s1",
+            "s2", "s3", "imt", "imt1", "ip", "is", "is1", "ili", "ili1", "cl", "cp", "rem", "sts", "r", "mr", "sr", "sp",
+            "periph")
+        /** Character styles whose text is kept as it is. */
+        val CHARACTER_STYLES = setOf("nd", "wh", "k", "bk", "qs", "tl", "sc", "em", "it", "bd", "pn", "wg", "wa", "ord",
+            "sig", "d")
+        val LINE_MARKER = Regex("""\\([a-z]+\d*)\b\s*(.*)""")
+        val VERSE = Regex("""\\v (\d+)\S*\s?""")
+        val TOKEN = Regex("""\\(\+?[a-z]+\d*\*|\+?[a-z]+\d*\s?)|([^\\]+)""")
     }
 }

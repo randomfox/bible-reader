@@ -84,6 +84,17 @@ fun MarkingsScreen(state: AppState, back: Screen) {
                 "Where the KJV prints \"the LORD\", this translation gives God's name, Yahweh. Other names follow " +
                     "the Hebrew and Greek, so some are spelled differently from the KJV.")
 
+            Section("Red letters")
+            val john = "Jesus said to her, \"Go, call your husband, and come here.\""
+            Mark(buildAnnotatedString {
+                verseNumber(16, c); append(renderText(john, false, listOf(john.indexOf('"') until john.length), c.wordsOfJesus))
+            }, "John 4:16", "Red: the words of Jesus",
+                "The Claude Translation, the KJV and the WEB print the words of Jesus in red, including where someone " +
+                    "else quotes Him. In the Claude Translation, its own quotation marks set where each speech starts " +
+                    "and ends, and the World English Bible's red-letter edition says who is speaking. The KJV and the " +
+                    "WEB are marked as eBible.org publishes them. The BSB and YLT files have no such marking. Turn it " +
+                    "off under ⋮ → Words of Jesus in red.")
+
             Section("In a note")
             Text(buildAnnotatedString {
                 append("Each note has a ")

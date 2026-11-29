@@ -198,6 +198,8 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                             DropdownMenuItem({ Text("My notes") }, { menu = false; state.screen = Screen.MyNotes })
                             DropdownMenuItem({ Text("Download translations") }, { menu = false; state.screen = Screen.Library })
                             DropdownMenuItem({ Text("Text size") }, { menu = false; textSize = true })
+                            DropdownMenuItem({ Text(if (state.redLetters) "Words of Jesus in red ✓" else "Words of Jesus in red") },
+                                { menu = false; state.redLetters = !state.redLetters; state.save() })
                             DropdownMenuItem({ Text("Verse markings") }, { menu = false; state.screen = Screen.Markings(Screen.Reader) })
                             DropdownMenuItem({ Text("About ${db.book(current.book).name}") },
                                 { menu = false; state.screen = Screen.BookInfo(current.book) })
@@ -320,7 +322,7 @@ private fun ChapterPage(
             val comparing = others.isNotEmpty()
             Column(Modifier.fillMaxWidth().background(bg).clickable { onTap(v) }
                 .padding(horizontal = 18.dp, vertical = if (comparing) 9.dp else 5.dp)) {
-                Text(verseLine(v, translation, c), Modifier.fillMaxWidth(), style = verseStyle(bodyStyle, v.text, state.fontSize))
+                Text(verseLine(v, translation, c, state.redLetters), Modifier.fillMaxWidth(), style = verseStyle(bodyStyle, v.text, state.fontSize))
                 parallels[if (v.id == 0L) -v.verse.toLong() else v.id]?.forEach { (t, pv) ->
                     val small = bodyStyle.copy(fontSize = (state.fontSize - 2).sp, lineHeight = (state.fontSize * 1.4f).sp,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f))
@@ -331,7 +333,7 @@ private fun ChapterPage(
                             if (pv.chapter != v.chapter || pv.verse != v.verse) append(" ${pv.chapter}:${pv.verse}")
                             append("  ")
                         }
-                        append(renderText(pv.text, t.italicBrackets))
+                        append(renderText(pv.text, t.italicBrackets, pv.red, c.redIf(state.redLetters)))
                     }, Modifier.fillMaxWidth().padding(top = 4.dp), style = verseStyle(small, pv.text, state.fontSize - 2))
                 }
             }
@@ -340,9 +342,9 @@ private fun ChapterPage(
     }
 }
 
-private fun verseLine(v: Verse, t: Translation, c: BibleColors): AnnotatedString = buildAnnotatedString {
+private fun verseLine(v: Verse, t: Translation, c: BibleColors, red: Boolean): AnnotatedString = buildAnnotatedString {
     verseNumber(v.verse, c)
-    if (v.id == 0L) missingVerse(c) else append(renderText(v.text, t.italicBrackets))
+    if (v.id == 0L) missingVerse(c) else append(renderText(v.text, t.italicBrackets, v.red, c.redIf(red)))
     if (v.hasUserNote) userNoteMark(c)
     // A contested passage gets a purple diamond in place of the dot, whatever its severity.
     if (v.contested) contestedMark(c) else if (v.noteCount > 0) differenceMark(c, v.maxSeverity)
@@ -375,16 +377,36 @@ private fun verseStyle(base: TextStyle, text: String, size: Int) = if (isHebrew(
 /** Hebrew verses read right to left, with the verse number on the right. */
 fun isHebrew(text: String) = text.firstOrNull { it.isLetter() }?.let { it in '\u0590'..'\u05FF' } == true
 
-/** KJV brackets mark supplied words, which print in italics; other translations keep brackets as text. */
-fun renderText(text: String, italicBrackets: Boolean): AnnotatedString = buildAnnotatedString {
-    if (!italicBrackets) { append(text); return@buildAnnotatedString }
-    var italic = false
-    for (ch in text) when (ch) {
-        '[' -> italic = true
-        ']' -> italic = false
-        else -> if (italic) withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(ch) } else append(ch)
+/**
+ * A verse's text as shown. KJV brackets mark supplied words, which print in italics; other translations keep brackets
+ * as text. [red] gives where the words of Jesus are, as offsets into [text], printed in [redColor] unless it is
+ * unspecified (red letters turned off).
+ */
+fun renderText(text: String, italicBrackets: Boolean, red: List<IntRange> = emptyList(),
+               redColor: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
+    val at = IntArray(text.length + 1)  // offset in text -> offset in the output, which drops the brackets
+    var italicFrom = -1
+    for ((i, ch) in text.withIndex()) {
+        at[i] = length
+        when {
+            italicBrackets && ch == '[' -> italicFrom = length
+            italicBrackets && ch == ']' -> {
+                if (italicFrom >= 0) addStyle(SpanStyle(fontStyle = FontStyle.Italic), italicFrom, length)
+                italicFrom = -1
+            }
+            else -> append(ch)
+        }
+    }
+    at[text.length] = length
+    if (italicFrom >= 0) addStyle(SpanStyle(fontStyle = FontStyle.Italic), italicFrom, length)
+    if (redColor != Color.Unspecified) for (r in red) {
+        val a = at[r.first.coerceIn(0, text.length)]
+        val b = at[(r.last + 1).coerceIn(0, text.length)]
+        if (b > a) addStyle(SpanStyle(color = redColor), a, b)
     }
 }
+
+fun BibleColors.redIf(on: Boolean) = if (on) wordsOfJesus else Color.Unspecified
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -420,7 +442,7 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
                 Tab(tab == 1, { tab = 1 }, text = { Text(if (count == 0) "Notes" else "Notes ($count)") })
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp)) {
-                if (tab == 0) parallel.forEach { p -> ParallelBlock(db, p, verse, state.fontSize) }
+                if (tab == 0) parallel.forEach { p -> ParallelBlock(db, p, verse, state.fontSize, state.redLetters) }
                 else {
                     UserNotesSection(db, state, verse, t.id, mine, onDismiss)
                     Text("DIFFERENCES FROM THE KJV", Modifier.padding(top = 8.dp, bottom = 8.dp), color = c.muted,
@@ -438,7 +460,7 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
 }
 
 @Composable
-private fun ParallelBlock(db: BibleDb, p: Parallel, from: Verse, fontSize: Int) {
+private fun ParallelBlock(db: BibleDb, p: Parallel, from: Verse, fontSize: Int, red: Boolean) {
     val c = LocalBibleColors.current
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -455,7 +477,7 @@ private fun ParallelBlock(db: BibleDb, p: Parallel, from: Verse, fontSize: Int) 
                 if (differentRef) withStyle(SpanStyle(color = c.verseNumber, fontWeight = FontWeight.Bold, fontSize = 0.75.em)) {
                     append("${v.chapter}:${v.verse} ")
                 }
-                append(renderText(v.text, p.translation.italicBrackets))
+                append(renderText(v.text, p.translation.italicBrackets, v.red, c.redIf(red)))
             }, Modifier.fillMaxWidth().padding(top = 4.dp), fontFamily = FontFamily.Serif,
                 fontSize = (fontSize + if (isHebrew(v.text)) 2 else -1).sp, lineHeight = (fontSize * 1.6f).sp,
                 style = TextStyle(textDirection = if (isHebrew(v.text)) TextDirection.Rtl else TextDirection.Content))

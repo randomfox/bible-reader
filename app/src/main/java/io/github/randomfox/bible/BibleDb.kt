@@ -26,6 +26,8 @@ data class Verse(
     val noteCount: Int = 0, val maxSeverity: Int = 0, val hasUserNote: Boolean = false,
     /** A contested passage: one of its notes carries a context verdict with a confidence level. */
     val contested: Boolean = false,
+    /** Where in [text] the words of Jesus are, for red letters. Empty where the translation doesn't mark them. */
+    val red: List<IntRange> = emptyList(),
 )
 
 data class Note(
@@ -75,6 +77,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 // Packs built before 0.5.0 have no note_spans table.
                 if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='note_spans'") { 1 }.isNotEmpty())
                     db.execSQL("INSERT INTO note_spans SELECT * FROM p.note_spans")
+                // Packs built before 0.6.0 have no red_letters table.
+                if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='red_letters'") { 1 }.isNotEmpty())
+                    db.execSQL("INSERT INTO red_letters SELECT * FROM p.red_letters")
                 if (db.list("SELECT searchable FROM p.translations") { it.getInt(0) }.single() == 1) {
                     db.execSQL("CREATE VIRTUAL TABLE fts_$tid USING fts4(content=\"\", text, tokenize=unicode61)")
                     db.execSQL("INSERT INTO fts_$tid (docid, text) SELECT id, text FROM verses WHERE translation_id=$tid")
@@ -98,6 +103,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 e.language, e.description, e.license, e.attribution, e.markup, if (e.searchable) 1 else 0, e.sort, e.version))
             val verse = db.compileStatement("INSERT INTO verses VALUES (?,?,?,?,?,?)")
             val key = db.compileStatement("INSERT INTO verse_keys VALUES (?,?,?,?)")
+            val red = db.compileStatement("INSERT INTO red_letters VALUES (?,?,?)")
             verses.forEachIndexed { n, v ->
                 val id = e.id.toLong() * VERSE_ID_BASE + n + 1
                 verse.bindLong(1, id); verse.bindLong(2, e.id.toLong()); verse.bindLong(3, v.book.toLong())
@@ -106,6 +112,10 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 for ((kc, kv) in v.keys) {
                     key.bindLong(1, id); key.bindLong(2, v.book.toLong()); key.bindLong(3, kc.toLong()); key.bindLong(4, kv.toLong())
                     key.executeInsert()
+                }
+                for (r in v.red) {
+                    red.bindLong(1, id); red.bindLong(2, r.first.toLong()); red.bindLong(3, r.last + 1L)
+                    red.executeInsert()
                 }
             }
             if (e.searchable) {
@@ -139,6 +149,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
 
     private fun deleteRows(tid: Int) {
         db.execSQL("DELETE FROM verse_keys WHERE verse_id IN (SELECT id FROM verses WHERE translation_id=$tid)")
+        db.execSQL("DELETE FROM red_letters WHERE verse_id BETWEEN ${tid * VERSE_ID_BASE} AND ${(tid + 1) * VERSE_ID_BASE - 1}")
         for (t in listOf("verses", "notes", "book_notes", "note_spans")) db.execSQL("DELETE FROM $t WHERE translation_id=$tid")
         db.execSQL("DELETE FROM translations WHERE id=$tid")
         db.execSQL("DROP TABLE IF EXISTS fts_$tid")
@@ -176,7 +187,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 "(SELECT count(n.confidence) $sub) FROM verses v " +
                 "WHERE v.translation_id=? AND v.book_id=? AND v.chapter=? ORDER BY v.verse", tid, book, chapter
         ) { Verse(it.getLong(0), book, chapter, it.getInt(1), it.getString(2), it.getInt(3), it.getInt(4),
-            contested = it.getInt(5) > 0) }
+            contested = it.getInt(5) > 0) }.withRed()
         // Verses the KJV has and this translation's source text lacks (e.g. Matt 17:21), shown as gaps.
         val have = verses.map { it.verse }.toSet()
         val gaps = db.list(
@@ -210,7 +221,10 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 "JOIN verse_keys k ON k.book_id=x.b AND k.kjv_chapter=x.c AND k.kjv_verse=x.v " +
                 "JOIN verses v ON v.id=k.verse_id ORDER BY v.translation_id, v.chapter, v.verse", *args
         ) { it.getInt(0) to Verse(it.getLong(1), it.getInt(2), it.getInt(3), it.getInt(4), it.getString(5)) }
-        return translations.map { t -> Parallel(t, rows.filter { it.first == t.id }.map { it.second }) }
+        val red = redLetters(rows.map { it.second.id })
+        return translations.map { t ->
+            Parallel(t, rows.filter { it.first == t.id }.map { (_, v) -> red[v.id]?.let { v.copy(red = it) } ?: v })
+        }
     }
 
     /**
@@ -228,6 +242,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 "AND v2.translation_id IN (${others.joinToString(",")}) WHERE v1.translation_id=? AND v1.book_id=? " +
                 "AND v1.chapter=? ORDER BY v1.verse, v2.translation_id, v2.chapter, v2.verse", tid, v0.book, v0.chapter
         ) { Triple(it.getLong(0) to it.getInt(1), it.getInt(2), Verse(it.getLong(3), v0.book, it.getInt(4), it.getInt(5), it.getString(6))) }
+            .let { list -> val red = redLetters(list.map { it.third.id }); list.map { (p, t, v) -> Triple(p, t, red[v.id]?.let { v.copy(red = it) } ?: v) } }
         // A verse goes under the verse with the same reference if there is one (same numbering),
         // otherwise under the first verse it matches.
         val home = HashMap<Long, Long>()
@@ -246,6 +261,20 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             if (list.isNotEmpty()) out[-gap.verse.toLong()] = list.toMutableList()
         }
         return out
+    }
+
+    /** The words of Jesus in these verses, by verse id. */
+    private fun redLetters(ids: List<Long>): Map<Long, List<IntRange>> {
+        val real = ids.filter { it > 0 }.distinct()
+        if (real.isEmpty()) return emptyMap()
+        return db.list("SELECT verse_id, start, \"end\" FROM red_letters WHERE verse_id IN (${real.joinToString(",")}) " +
+            "ORDER BY verse_id, start") { it.getLong(0) to (it.getInt(1) until it.getInt(2)) }
+            .groupBy({ it.first }, { it.second })
+    }
+
+    private fun List<Verse>.withRed(): List<Verse> {
+        val red = redLetters(map { it.id })
+        return if (red.isEmpty()) this else map { v -> red[v.id]?.let { v.copy(red = it) } ?: v }
     }
 
     /** The KJV references a verse is tied to (for a gap row, its own reference). */
@@ -345,6 +374,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         private val SPANS_SCHEMA = listOf(
             "CREATE TABLE IF NOT EXISTS note_spans (translation_id INTEGER NOT NULL, book_id INTEGER NOT NULL, " +
                 "kjv_chapter INTEGER NOT NULL, kjv_verse INTEGER NOT NULL, end_chapter INTEGER NOT NULL, end_verse INTEGER NOT NULL)",
+            // The words of Jesus, as [start, end) offsets into verses.text. Added in 0.6.0 the same way.
+            "CREATE TABLE IF NOT EXISTS red_letters (verse_id INTEGER NOT NULL, start INTEGER NOT NULL, \"end\" INTEGER NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS red_letters_verse ON red_letters (verse_id)",
         )
 
         /**

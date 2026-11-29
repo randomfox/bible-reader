@@ -100,6 +100,10 @@ class Library(private val context: Context, private val db: BibleDb) {
                         val ids = db.books.associate { it.code to it.id }
                         tmp.inputStream().buffered().use { SourceReader.vpl(it, source, ids) }
                     }
+                    is Usfm -> {
+                        fetch(source.url, tmp) { progress[e.id] = it * 0.8f }
+                        tmp.inputStream().buffered().use { SourceReader.usfm(it, source, e.markup == "italic") }
+                    }
                     Original -> original { progress[e.id] = it * 0.9f }
                 }
                 // Publishers' files can change, so there is no checksum to compare; check the text is whole instead.
