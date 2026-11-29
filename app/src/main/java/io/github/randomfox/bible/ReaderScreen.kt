@@ -120,7 +120,7 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
     val c = LocalBibleColors.current
     val tid = state.translationId
     val translation = db.translation(tid)
-    val pages = remember(tid) { db.chapters(tid) }
+    val pages = remember(tid, db.translations) { db.chapters(tid) }  // db.translations changes after an install
     fun indexOf(book: Int, chapter: Int) = pages.indexOf(ChapterRef(book, chapter)).takeIf { it >= 0 }
         ?: pages.indexOfFirst { it.book == book }.coerceAtLeast(0)
     val pager = rememberPagerState(indexOf(state.book, state.chapter)) { pages.size }
@@ -263,8 +263,9 @@ private fun ChapterPage(
     selected: Verse?, onTap: (Verse) -> Unit,
 ) {
     val c = LocalBibleColors.current
+    // db.translations is a new list after any install, so a translation updated while this page is open reloads.
     val data by produceState<Pair<List<Verse>, Map<Long, List<Pair<Translation, Verse>>>>?>(null, translation.id, ref, others,
-        state.notes.revision) {
+        state.notes.revision, db.translations) {
         value = withContext(Dispatchers.IO) {
             val v = db.chapter(translation.id, ref.book, ref.chapter)
             val noteKeys = state.notes.keysInBook(ref.book)
