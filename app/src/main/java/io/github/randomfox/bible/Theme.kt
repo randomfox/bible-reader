@@ -19,6 +19,8 @@ data class BibleColors(
     val wordsOfJesus: Color,
     /** The Greek additions to Esther, Daniel and Psalms, shown in those books. */
     val addition: Color,
+    /** Marks verses where the Claude Translation differs in meaning from the BSB. */
+    val bsb: Color,
 )
 
 private val Light = BibleColors(
@@ -29,6 +31,7 @@ private val Light = BibleColors(
     contested = Color(0xFF7B3FA8),
     wordsOfJesus = Color(0xFFB71C1C),
     addition = Color(0xFF00897B),
+    bsb = Color(0xFF558B2F),
 )
 
 private val Dark = BibleColors(
@@ -39,6 +42,7 @@ private val Dark = BibleColors(
     contested = Color(0xFFC6A0F0),
     wordsOfJesus = Color(0xFFF08A80),
     addition = Color(0xFF4DB6AC),
+    bsb = Color(0xFF9CCC65),
 )
 
 val LocalBibleColors = staticCompositionLocalOf { Light }

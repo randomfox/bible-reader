@@ -171,7 +171,9 @@ fun ChaptersScreen(db: BibleDb, state: AppState, bookId: Int) {
     val chapters = remember(state.translationId, bookId) {
         db.chapters(state.translationId, state.apocrypha).filter { it.book == bookId }.map { it.chapter }
     }
-    val hasNotes = remember(state.translationId, bookId) { db.bookNotes(state.translationId, bookId).isNotEmpty() }
+    val hasNotes = remember(state.translationId, bookId) {
+        db.bookNotes(state.translationId, bookId).isNotEmpty() || db.bsbBookNotes(state.translationId, bookId).isNotEmpty()
+    }
     Scaffold(topBar = { QuickNavBar(db, state, onBack = { state.screen = Screen.Books(book.tab) }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             NavStrip {
@@ -206,11 +208,16 @@ fun ChaptersScreen(db: BibleDb, state: AppState, bookId: Int) {
 fun BookInfoScreen(db: BibleDb, state: AppState, bookId: Int) {
     val book = db.book(bookId)
     val notes = remember(state.translationId, bookId) { db.bookNotes(state.translationId, bookId) }
+    val bsb = remember(state.translationId, bookId) { db.bsbBookNotes(state.translationId, bookId) }
     Scaffold(topBar = { BlueBar({ Text(book.name) }, onBack = { state.screen = Screen.Chapters(bookId) }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
-            if (notes.isEmpty()) Text("No notes on this book for ${db.translation(state.translationId).name}.",
+            if (notes.isEmpty() && bsb.isEmpty()) Text("No notes on this book for ${db.translation(state.translationId).name}.",
                 color = LocalBibleColors.current.muted)
             notes.forEach { Markdown(it) }
+            bsb.forEach {
+                HorizontalDivider(Modifier.padding(vertical = 16.dp), color = LocalBibleColors.current.muted.copy(alpha = 0.3f))
+                Markdown(it)
+            }
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
     }

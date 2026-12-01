@@ -397,6 +397,7 @@ private fun verseLine(v: Verse, t: Translation, c: BibleColors, red: Boolean): A
     if (v.hasUserNote) userNoteMark(c)
     // A contested passage gets a purple diamond in place of the dot, whatever its severity.
     if (v.contested) contestedMark(c) else if (v.noteCount > 0) differenceMark(c, v.maxSeverity)
+    if (v.bsbCount > 0) bsbMark(c)
 }
 
 // The marks a verse line can carry. The Verse markings screen draws its examples with these too.
@@ -419,6 +420,12 @@ fun AnnotatedString.Builder.userNoteMark(c: BibleColors) =
 
 fun AnnotatedString.Builder.contestedMark(c: BibleColors) =
     withStyle(SpanStyle(color = c.contested, fontSize = 0.7.em, baselineShift = BaselineShift(0.3f))) { append(" ◆") }
+
+/** A difference in meaning from the BSB is recorded for the verse. */
+fun AnnotatedString.Builder.bsbMark(c: BibleColors) =
+    withStyle(SpanStyle(color = c.bsb, fontSize = 0.75.em, fontWeight = FontWeight.Bold, baselineShift = BaselineShift(0.25f))) {
+        append(" ○")
+    }
 
 /** [severity] is 1 (nuance), 2 (notable) or 3 (major). */
 fun AnnotatedString.Builder.differenceMark(c: BibleColors, severity: Int) =
@@ -469,9 +476,10 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val notes = remember(verse) { db.notes(verse, t.id) }
+    val bsbNotes = remember(verse) { db.bsbNotes(verse, t.id) }
     val parallel = remember(verse) { db.parallel(verse) }
     val mine = remember(verse, state.notes.revision) { state.notes.forKeys(verse.book, db.keys(verse)) }
-    var tab by remember { mutableIntStateOf(if (notes.isNotEmpty() || mine.isNotEmpty()) 1 else 0) }
+    var tab by remember { mutableIntStateOf(if (notes.isNotEmpty() || mine.isNotEmpty() || bsbNotes.isNotEmpty()) 1 else 0) }
     val ref = "${db.book(verse.book).name} ${verse.label ?: "${verse.chapter}:${verse.verse}"}"
     val plain = verse.text.let { if (t.italicBrackets) it.replace("[", "").replace("]", "") else it }
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
@@ -496,7 +504,7 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
             }
             TabRow(tab, Modifier.padding(top = 8.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Tab(tab == 0, { tab = 0 }, text = { Text("Compare") })
-                val count = notes.size + mine.size
+                val count = notes.size + mine.size + bsbNotes.size
                 Tab(tab == 1, { tab = 1 }, text = { Text(if (count == 0) "Notes" else "Notes ($count)") })
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp)) {
@@ -507,6 +515,11 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
                         fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.08.em)
                     if (notes.isEmpty()) Text("No difference from the KJV is recorded for this verse.", color = c.muted)
                     else notes.forEach { NoteCard(it) }
+                    if (bsbNotes.isNotEmpty()) {
+                        Text("DIFFERENCES FROM THE BSB", Modifier.padding(top = 8.dp, bottom = 8.dp), color = c.muted,
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.08.em)
+                        bsbNotes.forEach { BsbNoteCard(it) }
+                    }
                     TextButton({ onDismiss(); state.screen = Screen.Markings(Screen.Reader) }) {
                         Text("What the verse markings mean")
                     }
@@ -570,6 +583,27 @@ private fun NoteCard(n: Note) {
             } else if (n.preferred == "translation" && n.preferredReading != n.translationReading) {
                 Label("Most likely meaning"); Body(n.preferredReading, bold = true)
             }
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = c.muted.copy(alpha = 0.25f))
+            Text(n.note, fontSize = 14.sp, lineHeight = 20.sp)
+        }
+    }
+}
+
+@Composable
+private fun BsbNoteCard(n: BsbNote) {
+    val c = LocalBibleColors.current
+    val sev = (n.severity - 1).coerceIn(0, 2)
+    Surface(Modifier.fillMaxWidth().padding(bottom = 12.dp), shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("○", color = c.bsb, fontSize = 13.sp)
+                Spacer(Modifier.width(8.dp))
+                Text("${SEVERITY_LABEL[sev]} · ${CATEGORY_LABEL[n.category] ?: n.category}",
+                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            }
+            Label("BSB"); Body(n.bsbReading)
+            Label("This translation"); Body(n.translationReading)
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = c.muted.copy(alpha = 0.25f))
             Text(n.note, fontSize = 14.sp, lineHeight = 20.sp)
         }

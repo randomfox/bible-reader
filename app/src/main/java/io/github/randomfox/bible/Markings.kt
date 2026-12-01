@@ -54,6 +54,13 @@ fun MarkingsScreen(state: AppState, back: Screen) {
                 "Scholars still debate what the passage means. Its note gives the reading chosen, how confident " +
                     "that choice is (high, medium or low), the reasons from the context, and the other possible " +
                     "meanings.")
+            Mark(sample(c, 13, "would you wait for them until they were grown? … it is far more bitter for me than for you…") {
+                bsbMark(c) }, "Ruth 1:13", "Green ring: a difference from the BSB",
+                "The Claude Translation is also compared verse by verse with the Berean Standard Bible, a modern " +
+                    "translation with a similar aim. The ring marks a verse where the two differ in meaning, not just " +
+                    "in wording; here the BSB has \"it grieves me very much for your sakes\". Tap the verse and open " +
+                    "Notes to read why, under Differences from the BSB. A verse can carry both a dot and a ring. The " +
+                    "BSB has no Apocrypha, so those books have no rings.")
             Mark(sample(c, 1, "Blessed is the man who does not walk in the counsel of the wicked…") { userNoteMark(c) },
                 null, "Pencil: your note",
                 "You wrote a note on this verse. Tap the verse to read or edit it, or see them all under ⋮ → My notes.")

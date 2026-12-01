@@ -37,6 +37,8 @@ data class Verse(
     /** The Apocrypha addition this verse belongs to, when shown inside another book; [opensInsert] on its first. */
     val insert: Apocrypha.Insert? = null,
     val opensInsert: Boolean = false,
+    /** How many differences in meaning from the BSB are recorded for this verse (Claude Translation only). */
+    val bsbCount: Int = 0,
 )
 
 data class Note(
@@ -44,6 +46,10 @@ data class Note(
     val kjvReading: String, val translationReading: String, val preferred: String,
     val preferredReading: String, val confidence: String?, val context: String?, val note: String,
 )
+
+/** A difference in meaning between the Claude Translation and the Berean Standard Bible. */
+data class BsbNote(val severity: Int, val category: String, val bsbReading: String, val translationReading: String,
+                   val note: String)
 
 data class Parallel(val translation: Translation, val verses: List<Verse>)
 
@@ -86,8 +92,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 // Packs built before 0.5.0 have no note_spans table.
                 if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='note_spans'") { 1 }.isNotEmpty())
                     db.execSQL("INSERT INTO note_spans SELECT * FROM p.note_spans")
-                // Packs built before 0.6.0 have no red_letters table, and before 0.8.0 no verse_labels.
-                for (t in listOf("red_letters", "verse_labels"))
+                // Packs built before 0.6.0 have no red_letters table, before 0.8.0 no verse_labels, and before
+                // 0.9.0 no BSB comparison.
+                for (t in listOf("red_letters", "verse_labels", "bsb_notes", "bsb_book_notes"))
                     if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name=?", t) { 1 }.isNotEmpty())
                         db.execSQL("INSERT INTO $t SELECT * FROM p.$t")
                 if (db.list("SELECT searchable FROM p.translations") { it.getInt(0) }.single() == 1) {
@@ -163,7 +170,8 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         db.execSQL("DELETE FROM verse_keys WHERE verse_id IN (SELECT id FROM verses WHERE translation_id=$tid)")
         for (t in listOf("red_letters", "verse_labels"))
             db.execSQL("DELETE FROM $t WHERE verse_id BETWEEN ${tid * VERSE_ID_BASE} AND ${(tid + 1) * VERSE_ID_BASE - 1}")
-        for (t in listOf("verses", "notes", "book_notes", "note_spans")) db.execSQL("DELETE FROM $t WHERE translation_id=$tid")
+        for (t in listOf("verses", "notes", "book_notes", "note_spans", "bsb_notes", "bsb_book_notes"))
+            db.execSQL("DELETE FROM $t WHERE translation_id=$tid")
         db.execSQL("DELETE FROM translations WHERE id=$tid")
         db.execSQL("DROP TABLE IF EXISTS fts_$tid")
     }
@@ -244,10 +252,10 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         val sub = "FROM notes n WHERE n.rowid IN (${noteIds("v.id")})"
         val verses = db.list(
             "SELECT v.id, v.verse, v.text, (SELECT count(*) $sub), (SELECT max(n.severity) $sub), " +
-                "(SELECT count(n.confidence) $sub) FROM verses v " +
+                "(SELECT count(n.confidence) $sub), (${bsbCount("v")}) FROM verses v " +
                 "WHERE v.translation_id=? AND v.book_id=? AND v.chapter=? ORDER BY v.verse", tid, book, chapter
         ) { Verse(it.getLong(0), book, chapter, it.getInt(1), it.getString(2), it.getInt(3), it.getInt(4),
-            contested = it.getInt(5) > 0) }.withRed()
+            contested = it.getInt(5) > 0, bsbCount = it.getInt(6)) }.withRed()
         // Verses the KJV has and this translation's source text lacks (e.g. Matt 17:21), shown as gaps.
         val have = verses.map { it.verse }.toSet()
         val gaps = db.list(
@@ -270,6 +278,13 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         else db.list("SELECT DISTINCT $cols FROM notes n WHERE n.rowid IN (${noteIds(verse.id.toString())}) " +
             "ORDER BY n.severity DESC", map = map)
     }
+
+    /** The differences from the BSB recorded for a verse of [tid] (only the Claude Translation has them). */
+    fun bsbNotes(verse: Verse, tid: Int): List<BsbNote> = if (verse.id == 0L) emptyList() else db.list(
+        "SELECT DISTINCT b.severity, b.category, b.bsb_reading, b.translation_reading, b.note FROM bsb_notes b " +
+            "JOIN verse_keys k ON b.book_id=k.book_id AND b.kjv_chapter=k.kjv_chapter AND b.kjv_verse=k.kjv_verse " +
+            "WHERE k.verse_id=? AND b.translation_id=? ORDER BY b.severity DESC", verse.id, tid
+    ) { BsbNote(it.getInt(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
 
     /** The same verse in every translation, matched through the shared KJV keys. */
     fun parallel(verse: Verse): List<Parallel> {
@@ -401,6 +416,11 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             it.getString(0)
         }
 
+    fun bsbBookNotes(tid: Int, book: Int): List<String> =
+        db.list("SELECT text FROM bsb_book_notes WHERE translation_id=? AND book_id=? ORDER BY first_chapter", tid, book) {
+            it.getString(0)
+        }
+
     companion object {
         private const val NAME = "library.db"
         private const val SCHEMA_VERSION = 2
@@ -444,7 +464,20 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             "CREATE INDEX IF NOT EXISTS red_letters_verse ON red_letters (verse_id)",
             // How a verse is numbered where that isn't chapter:verse, e.g. the WEB's Greek additions. Added in 0.8.0.
             "CREATE TABLE IF NOT EXISTS verse_labels (verse_id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+            // The Claude Translation's differences from the BSB, keyed by KJV reference like notes. Added in 0.9.0.
+            "CREATE TABLE IF NOT EXISTS bsb_notes (translation_id INTEGER NOT NULL, book_id INTEGER NOT NULL, " +
+                "kjv_chapter INTEGER NOT NULL, kjv_verse INTEGER NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL, " +
+                "severity INTEGER NOT NULL, category TEXT NOT NULL, bsb_reading TEXT NOT NULL, " +
+                "translation_reading TEXT NOT NULL, note TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS bsb_notes_kjv ON bsb_notes (book_id, kjv_chapter, kjv_verse)",
+            "CREATE TABLE IF NOT EXISTS bsb_book_notes (translation_id INTEGER NOT NULL, book_id INTEGER NOT NULL, " +
+                "first_chapter INTEGER NOT NULL, last_chapter INTEGER NOT NULL, text TEXT NOT NULL)",
         )
+
+        /** An SQL expression counting the BSB differences recorded for the verse aliased [v] in its own translation. */
+        fun bsbCount(v: String) =
+            "SELECT count(*) FROM bsb_notes b JOIN verse_keys k ON b.book_id=k.book_id AND b.kjv_chapter=k.kjv_chapter " +
+                "AND b.kjv_verse=k.kjv_verse WHERE k.verse_id=${v}.id AND b.translation_id=${v}.translation_id"
 
         /**
          * The notes that apply to a verse, as notes.rowid values: those keyed to one of its KJV references, and
