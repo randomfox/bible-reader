@@ -77,7 +77,22 @@ object Updater {
     var needsPermission by mutableStateOf(false)
         private set
 
-    fun init(context: Context) { if (!::app.isInitialized) app = context.applicationContext }
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        // Some phones restart the app when the user allows it to install apps, which loses the update in progress.
+        // install() notes the time when it sends the user to that setting; if the app starts again soon after with
+        // the permission granted, the update carries on.
+        val asked = prefs.getLong(PENDING, 0)
+        if (asked != 0L) {
+            prefs.edit().remove(PENDING).apply()
+            if (System.currentTimeMillis() - asked < 10 * 60_000 && canInstall()) scope.launch { check(); install() }
+        }
+    }
+
+    private const val PENDING = "update_permission_asked"
+    private val prefs get() = app.getSharedPreferences("updater", Context.MODE_PRIVATE)
+    private fun canInstall() = Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls()
 
     val installedName: String get() = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: ""
     private val installedCode get() = PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
@@ -102,8 +117,9 @@ object Updater {
         val r = available ?: return
         if (progress != null) return
         error = null
-        if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) { needsPermission = true; return }
+        if (!canInstall()) { needsPermission = true; return }
         needsPermission = false
+        prefs.edit().remove(PENDING).apply()
         progress = 0f
         scope.launch {
             val apk = File(app.cacheDir, "update.apk")
@@ -127,15 +143,16 @@ object Updater {
 
     /** Opens Android's "Install unknown apps" setting for this app. */
     fun openPermission(activity: Activity) {
+        prefs.edit().putLong(PENDING, System.currentTimeMillis()).apply()
         activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
     }
 
     /** Back from the setting: carry on if the user allowed it. */
     fun resume() {
-        if (needsPermission && (Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls())) install()
+        if (needsPermission && canInstall()) install()
     }
 
-    fun dismissPermission() { needsPermission = false }
+    fun dismissPermission() { needsPermission = false; prefs.edit().remove(PENDING).apply() }
 
     /** MainActivity passes on the package installer's reports; returns false for any other intent. */
     fun onIntent(activity: Activity, intent: Intent?): Boolean {
