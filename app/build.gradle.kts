@@ -12,8 +12,13 @@ android {
         applicationId = "io.github.randomfox.bible"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.9.0"
+        versionCode = 15
+        versionName = "0.10.0"
+        // Where the app looks for its own updates (Updater.kt). To test updating, build with
+        // -PupdateBase=http://127.0.0.1:8765/ and serve app.json and the APK there (adb reverse tcp:8765 tcp:8765).
+        val updateBase = (project.findProperty("updateBase") as String?) ?: "https://github.com/randomfox/bible-reader/releases/"
+        buildConfigField("String", "UPDATE_BASE", "\"$updateBase\"")
+        manifestPlaceholders["cleartext"] = updateBase.startsWith("http://").toString()
     }
 
     buildTypes {
@@ -29,7 +34,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 // The bundled Claude Translation pack (core.db) is the latest release of the Claude Translation repository, fetched by

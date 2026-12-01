@@ -291,6 +291,18 @@ fun AboutScreen(db: BibleDb, state: AppState) {
     Scaffold(topBar = { BlueBar({ Text("About") }, onBack = { state.screen = Screen.Reader }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
             Text("Bible Reader", style = MaterialTheme.typography.headlineSmall, color = c.verseNumber)
+            val scope = rememberCoroutineScope()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Version ${Updater.installedName}", Modifier.weight(1f), color = c.muted, fontSize = 14.sp)
+                TextButton({ scope.launch { Updater.check(manual = true) } }, enabled = Updater.status != "checking") {
+                    Text(if (Updater.status == "checking") "Checking…" else "Check for updates")
+                }
+            }
+            when {
+                Updater.available != null -> AppUpdateCard(Modifier.padding(top = 4.dp, bottom = 6.dp))
+                Updater.status == "latest" -> Text("This is the latest version.", color = c.muted, fontSize = 14.sp)
+                else -> Updater.error?.let { Text(it, color = c.severity[2], fontSize = 14.sp) }
+            }
             Surface(Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(10.dp), color = c.tile) {
                 Text("Made with Claude. The Claude Translation, its notes on the KJV, the judgements about what a " +
                     "passage most likely means, and this app were produced by Claude, Anthropic's AI model. No human " +
@@ -302,9 +314,10 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 "where the Claude Translation differs from the KJV, which reading the text most likely means, and why.",
                 Modifier.padding(top = 6.dp), lineHeight = 21.sp)
             Text("Internet use", Modifier.padding(top = 16.dp), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text("The app goes online only on the Translations screen and when you listen to a recording. Opening the " +
-                "Translations screen fetches a small file from GitHub " +
-                "(github.com) to see whether a newer Claude Translation is published. Tapping Download or Update " +
+            Text("The app goes online only on the Translations screen, when you tap Check for updates, and when you " +
+                "listen to a recording. Opening the Translations screen fetches small files from GitHub " +
+                "(github.com) to see whether a newer Claude Translation or a newer version of this app is published; " +
+                "Check for updates fetches the second of them. Updating the app downloads it from GitHub. Tapping Download or Update " +
                 "fetches that translation from its publisher: GitHub for the Claude Translation, eBible.org for the KJV, BSB, WEB, YLT and Textus Receptus, and the " +
                 "Open Scriptures Hebrew Bible and SBL Greek New Testament projects on GitHub " +
                 "(raw.githubusercontent.com) for the Hebrew and Greek. Listening to a recording streams each chapter " +

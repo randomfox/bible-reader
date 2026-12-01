@@ -30,7 +30,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) link = intent?.data // not again when the activity is recreated, e.g. on rotation
+        Updater.init(this)
+        // Not again when the activity is recreated, e.g. on rotation
+        if (savedInstanceState == null && !Updater.onIntent(this, intent)) link = intent?.data
         enableEdgeToEdge()
         setContent {
             BibleTheme {
@@ -47,7 +49,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        link = intent.data
+        if (!Updater.onIntent(this, intent)) link = intent.data
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Updater.resume()  // back from allowing installs: carry on with the update
     }
 }
 

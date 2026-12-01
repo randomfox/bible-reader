@@ -110,11 +110,13 @@ On Android 11 and later, an app can only see whether Bible Reader is installed i
 
 Download the APK from the [latest release](https://github.com/randomfox/bible-reader/releases/latest) on your phone, open it, and allow installs from your browser or file manager when Android asks. The APK is signed with a development key, not a store key.
 
+**Updating (0.10.0 and later):** the app updates itself. When a newer version is released, the Translations screen shows it, and **⋮ → About this app → Check for updates** looks for one. Tap **Update**: the app downloads the APK from the release, checks its size and SHA-256 and that it is Bible Reader at the advertised version, and hands it to Android, which asks you to confirm. The first time, Android also asks you to allow Bible Reader to install apps. Android installs it only if it is signed with the same key as the installed app, and your translations and notes are kept. Versions before 0.10.0 have to be updated by hand once.
+
 ## Internet use and privacy
 
-The app has the `INTERNET` permission and uses it only to download translations and to stream recordings you choose to listen to:
+The app has the `INTERNET` permission and uses it only to download translations, to check for and download its own updates, and to stream recordings you choose to listen to:
 
-- **When:** only on the Translations screen (⋮ → Download translations). Opening it fetches one small file, `ct.json` from the Claude Translation's latest GitHub release, to see whether a newer Claude Translation is out. Tapping **Download** or **Update** fetches that translation. The list of translations is part of the app. Listening to a recording streams each chapter while it plays. Nothing runs at startup, and nothing runs in the background except a recording you started.
+- **When:** only on the Translations screen (⋮ → Download translations) and when you tap Check for updates. Opening it fetches one small file, `ct.json` from the Claude Translation's latest GitHub release, to see whether a newer Claude Translation is out, and `app.json` from this repository's latest release, to see whether a newer version of the app is out. **Check for updates** on the About screen fetches `app.json` too. Tapping **Download** or **Update** fetches that translation, or the app's APK from its GitHub release. The list of translations is part of the app. Listening to a recording streams each chapter while it plays. Nothing runs at startup, and nothing runs in the background except a recording you started.
 - **Where:** straight from each translation's publisher. Nothing is rehosted.
   - **eBible.org** for the KJV, BSB, WEB, YLT and Textus Receptus: one zip each. That's `https://ebible.org/Scriptures/<module>_usfm.zip` for the KJV and WEB, whose USFM edition marks the words of Jesus, and `<module>_vpl.zip` for the rest.
   - **openbible.com** and **eBible.org** for recordings: one MP3 per chapter, streamed as it plays. The BSB read by Bob Souer is `https://openbible.com/audio/souer/BSB_<nn>_<Abc>_<nnn>.mp3`. For the WEB read by Winfred Henson, the app reads the book's folder listing at `https://ebible.org/eng-web/audio/` to find the chapter's file.
@@ -158,6 +160,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 `assembleRelease` makes a minified build of about 3.5 MB. It is signed with the debug key for now, so before publishing to a store, set up a real signing key.
+
+`scripts/release.sh NOTES.md` publishes a release: it builds the minified APK for the version in `app/build.gradle.kts` and creates the GitHub release `v<version>`, marked latest, with the APK and `app.json` (version, version code, size, SHA-256 and URL), which installed apps read to offer the update. To try updating without a release, build with `-PupdateBase=http://127.0.0.1:8765/`, serve `latest/download/app.json` and the APK from that address, and run `adb reverse tcp:8765 tcp:8765`.
 
 ## Adding a translation
 

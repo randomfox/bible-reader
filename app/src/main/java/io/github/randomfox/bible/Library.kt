@@ -202,7 +202,7 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
     // Ask whether a different Claude Translation is published, on open and whenever the screen comes back.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { library.checkCt() }
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { library.checkCt(); Updater.check() }
     }
     val installed = db.translations
     val entries = library.catalog.map { e -> installed.firstOrNull { it.id == e.id && e.bundled }
@@ -214,9 +214,10 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
     Scaffold(topBar = { BlueBar({ Text("Translations") }, onBack = { state.screen = Screen.Reader }) }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
             item {
+                AppUpdateCard(Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
                 Text("Download the translations you want to read and compare. Each comes straight from its publisher " +
                     "(eBible.org, or the Hebrew and Greek projects on GitHub) and is set up on your phone, where it " +
-                    "works offline. Opening this screen checks GitHub for a newer Claude Translation.",
+                    "works offline. Opening this screen checks GitHub for a newer Claude Translation and a newer version of the app.",
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = c.muted, fontSize = 14.sp)
                 library.error?.let { Text(it, Modifier.padding(horizontal = 18.dp, vertical = 4.dp), color = c.severity[2], fontSize = 14.sp) }
                 if (library.networkBlocked) OutlinedButton({
