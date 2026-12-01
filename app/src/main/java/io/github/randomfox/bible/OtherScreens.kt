@@ -330,6 +330,9 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 contentPadding = PaddingValues(0.dp)) {
                 Text("What the dots, diamonds and brackets mean →")
             }
+            TextButton({ state.screen = Screen.Changelog }, contentPadding = PaddingValues(0.dp)) {
+                Text("What's new: every change to the app and the Claude Translation →")
+            }
             db.translations.forEach { t ->
                 HorizontalDivider(Modifier.padding(vertical = 16.dp), color = c.muted.copy(alpha = 0.25f))
                 Text("${t.name} (${t.code})", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)

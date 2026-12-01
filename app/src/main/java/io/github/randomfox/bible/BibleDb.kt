@@ -93,8 +93,8 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='note_spans'") { 1 }.isNotEmpty())
                     db.execSQL("INSERT INTO note_spans SELECT * FROM p.note_spans")
                 // Packs built before 0.6.0 have no red_letters table, before 0.8.0 no verse_labels, and before
-                // 0.9.0 no BSB comparison.
-                for (t in listOf("red_letters", "verse_labels", "bsb_notes", "bsb_book_notes"))
+                // 0.9.0 no BSB comparison, and before 0.10.0 no changelog.
+                for (t in listOf("red_letters", "verse_labels", "bsb_notes", "bsb_book_notes", "changelog"))
                     if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name=?", t) { 1 }.isNotEmpty())
                         db.execSQL("INSERT INTO $t SELECT * FROM p.$t")
                 if (db.list("SELECT searchable FROM p.translations") { it.getInt(0) }.single() == 1) {
@@ -170,7 +170,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
         db.execSQL("DELETE FROM verse_keys WHERE verse_id IN (SELECT id FROM verses WHERE translation_id=$tid)")
         for (t in listOf("red_letters", "verse_labels"))
             db.execSQL("DELETE FROM $t WHERE verse_id BETWEEN ${tid * VERSE_ID_BASE} AND ${(tid + 1) * VERSE_ID_BASE - 1}")
-        for (t in listOf("verses", "notes", "book_notes", "note_spans", "bsb_notes", "bsb_book_notes"))
+        for (t in listOf("verses", "notes", "book_notes", "note_spans", "bsb_notes", "bsb_book_notes", "changelog"))
             db.execSQL("DELETE FROM $t WHERE translation_id=$tid")
         db.execSQL("DELETE FROM translations WHERE id=$tid")
         db.execSQL("DROP TABLE IF EXISTS fts_$tid")
@@ -416,6 +416,16 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             it.getString(0)
         }
 
+    /** A translation's changelog, newest first (only packs from 1 December 2026 on carry one). */
+    fun changelog(tid: Int): List<ChangeEntry> =
+        db.list("SELECT id, date, title, body FROM changelog WHERE translation_id=? ORDER BY id DESC", tid) {
+            ChangeEntry(it.getInt(0).toString(), it.getString(1), it.getString(2), it.getString(3))
+        }
+
+    /** Set by [open] when it installed the Claude Translation bundled in the APK. */
+    var ctFromApk = false
+        private set
+
     fun bsbBookNotes(tid: Int, book: Int): List<String> =
         db.list("SELECT text FROM bsb_book_notes WHERE translation_id=? AND book_id=? ORDER BY first_chapter", tid, book) {
             it.getString(0)
@@ -472,6 +482,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             "CREATE INDEX IF NOT EXISTS bsb_notes_kjv ON bsb_notes (book_id, kjv_chapter, kjv_verse)",
             "CREATE TABLE IF NOT EXISTS bsb_book_notes (translation_id INTEGER NOT NULL, book_id INTEGER NOT NULL, " +
                 "first_chapter INTEGER NOT NULL, last_chapter INTEGER NOT NULL, text TEXT NOT NULL)",
+            // What changed in each release of a translation (the Claude Translation's CHANGELOG.md). Added in 0.10.0.
+            "CREATE TABLE IF NOT EXISTS changelog (translation_id INTEGER NOT NULL, id INTEGER NOT NULL, " +
+                "date TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)",
         )
 
         /** An SQL expression counting the BSB differences recorded for the verse aliased [v] in its own translation. */
@@ -525,6 +538,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 val tmp = File(context.cacheDir, "core.db")
                 context.assets.open("core.db").use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 16) } }
                 try { lib.install(tmp) } finally { tmp.delete() }
+                lib.ctFromApk = true
             }
             if (seen != bundled) runCatching { seenFile.writeText(bundled) }
             lib

@@ -112,6 +112,8 @@ Download the APK from the [latest release](https://github.com/randomfox/bible-re
 
 **Updating (0.10.0 and later):** the app updates itself. When a newer version is released, the Translations screen shows it, and **⋮ → About this app → Check for updates** looks for one. Tap **Update**: the app downloads the APK from the release, checks its size and SHA-256 and that it is Bible Reader at the advertised version, and hands it to Android, which asks you to confirm. The first time, Android also asks you to allow Bible Reader to install apps. Android installs it only if it is signed with the same key as the installed app, and your translations and notes are kept. Versions before 0.10.0 have to be updated by hand once.
 
+**What's new:** after the app or the Claude Translation is updated, the app shows once what changed, from the app's own changelog (`app/src/main/assets/changelog.md`) and the one the Claude Translation's pack carries (its `CHANGELOG.md`). **⋮ → About this app → What's new** lists every change. The other translations' publishers (eBible.org, and the Hebrew and Greek projects at pinned commits) don't publish changelogs, so there is none for them.
+
 ## Internet use and privacy
 
 The app has the `INTERNET` permission and uses it only to download translations, to check for and download its own updates, and to stream recordings you choose to listen to:
@@ -161,7 +163,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 `assembleRelease` makes a minified build of about 3.5 MB. It is signed with the debug key for now, so before publishing to a store, set up a real signing key.
 
-`scripts/release.sh NOTES.md` publishes a release: it builds the minified APK for the version in `app/build.gradle.kts` and creates the GitHub release `v<version>`, marked latest, with the APK and `app.json` (version, version code, size, SHA-256 and URL), which installed apps read to offer the update. To try updating without a release, build with `-PupdateBase=http://127.0.0.1:8765/`, serve `latest/download/app.json` and the APK from that address, and run `adb reverse tcp:8765 tcp:8765`.
+Before a release, add its entry at the top of `app/src/main/assets/changelog.md`. `scripts/release.sh NOTES.md` publishes it: it builds the minified APK for the version in `app/build.gradle.kts` and creates the GitHub release `v<version>`, marked latest, with the APK and `app.json` (version, version code, size, SHA-256 and URL), which installed apps read to offer the update. To try updating without a release, build with `-PupdateBase=http://127.0.0.1:8765/`, serve `latest/download/app.json` and the APK from that address, and run `adb reverse tcp:8765 tcp:8765`.
 
 ## Adding a translation
 

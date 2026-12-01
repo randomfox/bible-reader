@@ -70,6 +70,8 @@ sealed interface Screen {
     data class Markings(val back: Screen) : Screen
     data object Library : Screen
     data object MyNotes : Screen
+    /** Every change to the app and the Claude Translation, from About → What's new. */
+    data object Changelog : Screen
     /** Editing a note ([noteId] null for a new one) on a verse given by KJV key and by the reading translation's ref. */
     data class EditNote(val noteId: Long?, val book: Int, val kjvChapter: Int, val kjvVerse: Int,
                         val tid: Int, val chapter: Int, val verse: Int) : Screen
@@ -131,6 +133,9 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
         Links.parse(link, db.books)?.let { notice = Links.open(it, db, state, library.catalog) }
         onLinkOpened()
     }
+    // After an update, what changed in the app and the Claude Translation, once.
+    LaunchedEffect(db) { WhatsNew.onStart(context, db, db.ctFromApk) }
+    WhatsNewDialog()
     notice?.let { n ->
         androidx.compose.material3.AlertDialog({ notice = null },
             confirmButton = {
@@ -156,6 +161,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
             is Screen.Chapters -> Screen.Books(db.book(s.book).tab)
             is Screen.BookInfo -> Screen.Chapters(s.book)
             is Screen.Markings -> s.back
+            Screen.Changelog -> Screen.About
             else -> Screen.Reader
         }
     }
@@ -166,6 +172,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
         is Screen.BookInfo -> BookInfoScreen(db, state, s.book)
         Screen.Search -> SearchScreen(db, state)
         Screen.About -> AboutScreen(db, state)
+        Screen.Changelog -> ChangelogScreen(db, state)
         is Screen.Markings -> MarkingsScreen(state, s.back)
         Screen.Library -> LibraryScreen(db, state, library)
         Screen.MyNotes -> MyNotesScreen(db, state)

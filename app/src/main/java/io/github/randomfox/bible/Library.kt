@@ -141,6 +141,7 @@ class Library(private val context: Context, private val db: BibleDb) {
             check(sha.digest().joinToString("") { "%02x".format(it) } == ct.sha256) { "The download was damaged. Try again." }
             GZIPInputStream(tmp.inputStream()).use { input -> raw.outputStream().use { input.copyTo(it, 1 shl 16) } }
             db.install(raw)
+            WhatsNew.afterCtUpdate(context, db)
         } finally {
             raw.delete()
         }
