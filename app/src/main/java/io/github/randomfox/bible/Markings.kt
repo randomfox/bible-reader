@@ -79,10 +79,9 @@ fun MarkingsScreen(state: AppState, back: Screen) {
                 "Pronouns for God, Jesus or the Holy Spirit are capitalised as a reading aid. Hebrew and Greek have " +
                     "no capital letters, so this isn't part of the text. In Old Testament prophecy it is done only " +
                     "where the New Testament applies the passage to Jesus.")
-            Mark(plain(c, 1, "A Psalm of David. Yahweh is my shepherd; I shall not want."),
-                "Psalm 23:1", "Yahweh",
-                "Where the KJV prints \"the LORD\", this translation gives God's name, Yahweh. Other names follow " +
-                    "the Hebrew and Greek, so some are spelled differently from the KJV.")
+            Mark(plain(c, 1, "There was a man from the hill country of Ephraim whose name was Micaiah."),
+                "Judges 17:1", "Names",
+                "Names follow the Hebrew and Greek, so some are spelled differently from the KJV, which has Micah here.")
 
             Section("Red letters")
             val john = "Jesus said to her, \"Go, call your husband, and come here.\""
