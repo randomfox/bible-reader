@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.randomfox.bible"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.10.0"
+        versionCode = 17
+        versionName = "0.11.0"
         // Where the app looks for its own updates (Updater.kt). To test updating, build with
         // -PupdateBase=http://127.0.0.1:8765/ and serve app.json and the APK there (adb reverse tcp:8765 tcp:8765).
         val updateBase = (project.findProperty("updateBase") as String?) ?: "https://github.com/randomfox/bible-reader/releases/"

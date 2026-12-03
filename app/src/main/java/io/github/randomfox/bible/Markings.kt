@@ -86,6 +86,17 @@ fun MarkingsScreen(state: AppState, back: Screen) {
                 "Pronouns for God, Jesus or the Holy Spirit are capitalised as a reading aid. Hebrew and Greek have " +
                     "no capital letters, so this isn't part of the text. In Old Testament prophecy it is done only " +
                     "where the New Testament applies the passage to Jesus.")
+            val omer = "(An omer is a tenth of an ephah.)"
+            Mark(buildAnnotatedString {
+                verseNumber(36, c)
+                append(renderText(omer, false, words = listOf(Word(omer.indexOf("omer").let { it until it + 4 }, 0, true))))
+            }, "Exodus 16:36", "Dotted underline: a word explained",
+                "Measures, money, feasts, offerings, peoples and places that a first-time reader may not know have " +
+                    "a short note. The word is underlined where it first comes up in a chapter (or in a book, for " +
+                    "the common ones). Where the text explains a word itself, as here, the underline is on that verse " +
+                    "and the note adds today's units: an omer is about 2.2 litres, or 2 quarts. Tap the word to read " +
+                    "its note, or tap the verse and open Notes. The whole list is under About → Explained words. The notes are a " +
+                    "reading aid and not part of the text. Turn the underlines off under ⋮ → Explain unfamiliar words.")
             Mark(plain(c, 1, "There was a man from the hill country of Ephraim whose name was Micaiah."),
                 "Judges 17:1", "Names",
                 "Names follow the Hebrew and Greek, so some are spelled differently from the KJV, which has Micah here.")
@@ -170,7 +181,7 @@ private fun Mark(example: AnnotatedString, ref: String?, title: String, explanat
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(example, Modifier.fillMaxWidth(), style = TextStyle(fontFamily = FontFamily.Serif,
+                ExplainedText(example, TextStyle(fontFamily = FontFamily.Serif,
                     fontSize = (if (hebrew) 20 else 17).sp, lineHeight = 25.sp,
                     color = MaterialTheme.colorScheme.onBackground,
                     textDirection = if (hebrew) TextDirection.Rtl else TextDirection.Content))

@@ -221,6 +221,8 @@ fun ReaderScreen(db: BibleDb, state: AppState) {
                             DropdownMenuItem({ Text("Text size") }, { menu = false; textSize = true })
                             DropdownMenuItem({ Text(if (state.redLetters) "Words of Jesus in red ✓" else "Words of Jesus in red") },
                                 { menu = false; state.redLetters = !state.redLetters; state.save() })
+                            DropdownMenuItem({ Text(if (state.explainWords) "Explain unfamiliar words ✓" else "Explain unfamiliar words") },
+                                { menu = false; state.explainWords = !state.explainWords; state.save() })
                             DropdownMenuItem({ Text(if (state.apocrypha) "Show the Apocrypha ✓" else "Show the Apocrypha") },
                                 { menu = false; state.apocrypha = !state.apocrypha; state.save() })
                             DropdownMenuItem({ Text("Verse markings") }, { menu = false; state.screen = Screen.Markings(Screen.Reader) })
@@ -303,6 +305,8 @@ private fun ChapterPage(
     }
     val list = rememberLazyListState()
     var highlight by remember { mutableStateOf<Int?>(null) }
+    var word by remember { mutableStateOf<Int?>(null) }  // the explained word that was tapped
+    word?.let { id -> WordDialog(db, state, translation.id, id) { word = null } }
     val vs = data?.first ?: return
     val parallels = data?.second.orEmpty()
     // Keep track of the verse at the top of the screen, so switching translation can keep it.
@@ -370,7 +374,8 @@ private fun ChapterPage(
                         topLeft = androidx.compose.ui.geometry.Offset(6.dp.toPx(), 0f))
                 } else Modifier)
                 .padding(horizontal = 18.dp, vertical = if (comparing) 9.dp else 5.dp)) {
-                Text(verseLine(v, translation, c, state.redLetters), Modifier.fillMaxWidth(), style = verseStyle(bodyStyle, v.text, state.fontSize))
+                ExplainedText(verseLine(v, translation, c, state.redLetters, state.explainWords),
+                    verseStyle(bodyStyle, v.text, state.fontSize), onWord = { word = it }, onTap = { onTap(v) })
                 parallels[if (v.id == 0L) -v.verse.toLong() else v.id]?.forEach { (t, pv) ->
                     val small = bodyStyle.copy(fontSize = (state.fontSize - 2).sp, lineHeight = (state.fontSize * 1.4f).sp,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f))
@@ -391,9 +396,10 @@ private fun ChapterPage(
     }
 }
 
-private fun verseLine(v: Verse, t: Translation, c: BibleColors, red: Boolean): AnnotatedString = buildAnnotatedString {
+private fun verseLine(v: Verse, t: Translation, c: BibleColors, red: Boolean, words: Boolean): AnnotatedString = buildAnnotatedString {
     verseNumber(v.number(), c)
-    if (v.id == 0L) missingVerse(c) else append(renderText(v.text, t.italicBrackets, v.red, c.redIf(red)))
+    if (v.id == 0L) missingVerse(c)
+    else append(renderText(v.text, t.italicBrackets, v.red, c.redIf(red), if (words) v.words.filter { it.shown } else emptyList()))
     if (v.hasUserNote) userNoteMark(c)
     // A contested passage gets a purple diamond in place of the dot, whatever its severity.
     if (v.contested) contestedMark(c) else if (v.noteCount > 0) differenceMark(c, v.maxSeverity)
@@ -441,10 +447,10 @@ fun isHebrew(text: String) = text.firstOrNull { it.isLetter() }?.let { it in '\u
 /**
  * A verse's text as shown. KJV brackets mark supplied words, which print in italics; other translations keep brackets
  * as text. [red] gives where the words of Jesus are, as offsets into [text], printed in [redColor] unless it is
- * unspecified (red letters turned off).
+ * unspecified (red letters turned off). [words] are explained words to mark for [ExplainedText].
  */
 fun renderText(text: String, italicBrackets: Boolean, red: List<IntRange> = emptyList(),
-               redColor: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
+               redColor: Color = Color.Unspecified, words: List<Word> = emptyList()): AnnotatedString = buildAnnotatedString {
     val at = IntArray(text.length + 1)  // offset in text -> offset in the output, which drops the brackets
     var italicFrom = -1
     for ((i, ch) in text.withIndex()) {
@@ -465,6 +471,11 @@ fun renderText(text: String, italicBrackets: Boolean, red: List<IntRange> = empt
         val b = at[(r.last + 1).coerceIn(0, text.length)]
         if (b > a) addStyle(SpanStyle(color = redColor), a, b)
     }
+    for (w in words) {
+        val a = at[w.range.first.coerceIn(0, text.length)]
+        val b = at[(w.range.last + 1).coerceIn(0, text.length)]
+        if (b > a) addStringAnnotation(WORD_TAG, w.id.toString(), a, b)
+    }
 }
 
 fun BibleColors.redIf(on: Boolean) = if (on) wordsOfJesus else Color.Unspecified
@@ -479,6 +490,7 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
     val bsbNotes = remember(verse) { db.bsbNotes(verse, t.id) }
     val parallel = remember(verse) { db.parallel(verse) }
     val mine = remember(verse, state.notes.revision) { state.notes.forKeys(verse.book, db.keys(verse)) }
+    val words = remember(verse) { verse.words.map { it.id }.distinct().mapNotNull { db.glossaryEntry(t.id, it) } }
     var tab by remember { mutableIntStateOf(if (notes.isNotEmpty() || mine.isNotEmpty() || bsbNotes.isNotEmpty()) 1 else 0) }
     val ref = "${db.book(verse.book).name} ${verse.label ?: "${verse.chapter}:${verse.verse}"}"
     val plain = verse.text.let { if (t.italicBrackets) it.replace("[", "").replace("]", "") else it }
@@ -511,6 +523,11 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
                 if (tab == 0) parallel.forEach { p -> ParallelBlock(db, p, verse, state.fontSize, state.redLetters) }
                 else {
                     UserNotesSection(db, state, verse, t.id, mine, onDismiss)
+                    if (words.isNotEmpty()) {
+                        Text("WORDS EXPLAINED", Modifier.padding(top = 8.dp, bottom = 4.dp), color = c.muted,
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.08.em)
+                        words.forEach { GlossaryRow(it) }
+                    }
                     Text("DIFFERENCES FROM THE KJV", Modifier.padding(top = 8.dp, bottom = 8.dp), color = c.muted,
                         fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.08.em)
                     if (notes.isEmpty()) Text("No difference from the KJV is recorded for this verse.", color = c.muted)

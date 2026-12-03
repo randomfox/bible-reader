@@ -70,6 +70,8 @@ sealed interface Screen {
     data class Markings(val back: Screen) : Screen
     data object Library : Screen
     data object MyNotes : Screen
+    /** Every word the Claude Translation explains; [back] is the screen it was opened from. */
+    data class Glossary(val back: Screen) : Screen
     /** Every change to the app and the Claude Translation, from About → What's new. */
     data object Changelog : Screen
     /** Editing a note ([noteId] null for a new one) on a verse given by KJV key and by the reading translation's ref. */
@@ -87,6 +89,8 @@ class AppState(private val prefs: android.content.SharedPreferences, db: BibleDb
     var apocrypha by mutableStateOf(prefs.getBoolean("apocrypha", false))
     /** Print the words of Jesus in red, where the translation marks them. */
     var redLetters by mutableStateOf(prefs.getBoolean("red", true))
+    /** Underline the words the glossary explains, so a tap on one shows its note. */
+    var explainWords by mutableStateOf(prefs.getBoolean("words", true))
     /** Translations shown under each verse for comparison (the reading translation is skipped). */
     var compare by mutableStateOf(prefs.getString("compare", "")!!.split(",").mapNotNull { it.toIntOrNull() })
     /** Verse to scroll to and highlight once, after a jump. */
@@ -98,7 +102,7 @@ class AppState(private val prefs: android.content.SharedPreferences, db: BibleDb
 
     fun save() = prefs.edit().putInt("tid", translationId).putInt("book", book).putInt("chapter", chapter)
         .putInt("font", fontSize).putString("compare", compare.joinToString(",")).putBoolean("red", redLetters)
-        .putBoolean("apocrypha", apocrypha).apply()
+        .putBoolean("apocrypha", apocrypha).putBoolean("words", explainWords).apply()
 
     /** Switches translation, staying on the verse being read (mapped through the KJV keys). */
     fun switchTranslation(db: BibleDb, newTid: Int) {
@@ -161,6 +165,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
             is Screen.Chapters -> Screen.Books(db.book(s.book).tab)
             is Screen.BookInfo -> Screen.Chapters(s.book)
             is Screen.Markings -> s.back
+            is Screen.Glossary -> s.back
             Screen.Changelog -> Screen.About
             else -> Screen.Reader
         }
@@ -173,6 +178,7 @@ fun App(db: BibleDb, link: Uri? = null, onLinkOpened: () -> Unit = {}) {
         Screen.Search -> SearchScreen(db, state)
         Screen.About -> AboutScreen(db, state)
         Screen.Changelog -> ChangelogScreen(db, state)
+        is Screen.Glossary -> GlossaryScreen(db, state, s.back)
         is Screen.Markings -> MarkingsScreen(state, s.back)
         Screen.Library -> LibraryScreen(db, state, library)
         Screen.MyNotes -> MyNotesScreen(db, state)

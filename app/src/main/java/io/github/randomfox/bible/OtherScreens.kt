@@ -330,6 +330,9 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 contentPadding = PaddingValues(0.dp)) {
                 Text("What the dots, diamonds and brackets mean →")
             }
+            TextButton({ state.screen = Screen.Glossary(Screen.About) }, contentPadding = PaddingValues(0.dp)) {
+                Text("Explained words: measures, feasts, peoples and places →")
+            }
             TextButton({ state.screen = Screen.Changelog }, contentPadding = PaddingValues(0.dp)) {
                 Text("What's new: every change to the app and the Claude Translation →")
             }

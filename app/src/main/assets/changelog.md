@@ -1,3 +1,6 @@
+## 0.11.0 · 2026-12-02 · Unfamiliar words explained
+- **Words explained.** In the Claude Translation, words a first-time reader may not know (an omer, a cubit, Sheol, the Feast of Booths, a centurion) have a dotted underline where they first come up. Tap one to read a short note.
+- **About → Explained words** lists them all. Turn the underlines off under **⋮ → Explain unfamiliar words**.
 ## 0.10.0 · 2026-12-01 · Updates itself, and shows what's new
 - **Updates itself.** When a new version is out, the Translations screen offers it, and **About → Check for updates** looks for one. Tap **Update**: the app downloads it from GitHub, checks it, and Android asks you to confirm. Your translations and notes are kept.
 - **What's new.** After an update, the app shows what changed in it and in the Claude Translation. **About → What's new** lists every change.

@@ -39,7 +39,15 @@ data class Verse(
     val opensInsert: Boolean = false,
     /** How many differences in meaning from the BSB are recorded for this verse (Claude Translation only). */
     val bsbCount: Int = 0,
+    /** The words in [text] that the translation's glossary explains (Claude Translation only). */
+    val words: List<Word> = emptyList(),
 )
+
+/** A word the glossary explains: where it stands in [Verse.text], and whether the reader underlines it there. */
+data class Word(val range: IntRange, val id: Int, val shown: Boolean)
+
+/** An explained word: its heading and the explanation. */
+data class GlossaryEntry(val id: Int, val term: String, val note: String)
 
 data class Note(
     val kjvChapter: Int, val kjvVerse: Int, val severity: Int, val category: String,
@@ -93,8 +101,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name='note_spans'") { 1 }.isNotEmpty())
                     db.execSQL("INSERT INTO note_spans SELECT * FROM p.note_spans")
                 // Packs built before 0.6.0 have no red_letters table, before 0.8.0 no verse_labels, and before
-                // 0.9.0 no BSB comparison, and before 0.10.0 no changelog.
-                for (t in listOf("red_letters", "verse_labels", "bsb_notes", "bsb_book_notes", "changelog"))
+                // 0.9.0 no BSB comparison, before 0.10.0 no changelog, and before 0.11.0 no glossary.
+                for (t in listOf("red_letters", "verse_labels", "bsb_notes", "bsb_book_notes", "changelog", "glossary",
+                    "glossary_spans"))
                     if (db.list("SELECT 1 FROM p.sqlite_master WHERE type='table' AND name=?", t) { 1 }.isNotEmpty())
                         db.execSQL("INSERT INTO $t SELECT * FROM p.$t")
                 if (db.list("SELECT searchable FROM p.translations") { it.getInt(0) }.single() == 1) {
@@ -168,9 +177,9 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
 
     private fun deleteRows(tid: Int) {
         db.execSQL("DELETE FROM verse_keys WHERE verse_id IN (SELECT id FROM verses WHERE translation_id=$tid)")
-        for (t in listOf("red_letters", "verse_labels"))
+        for (t in listOf("red_letters", "verse_labels", "glossary_spans"))
             db.execSQL("DELETE FROM $t WHERE verse_id BETWEEN ${tid * VERSE_ID_BASE} AND ${(tid + 1) * VERSE_ID_BASE - 1}")
-        for (t in listOf("verses", "notes", "book_notes", "note_spans", "bsb_notes", "bsb_book_notes", "changelog"))
+        for (t in listOf("verses", "notes", "book_notes", "note_spans", "bsb_notes", "bsb_book_notes", "changelog", "glossary"))
             db.execSQL("DELETE FROM $t WHERE translation_id=$tid")
         db.execSQL("DELETE FROM translations WHERE id=$tid")
         db.execSQL("DROP TABLE IF EXISTS fts_$tid")
@@ -245,7 +254,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             tid
         ) { Verse(it.getLong(0), it.getInt(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(6), it.getInt(7),
             contested = it.getInt(8) > 0, label = it.getStringOrNull(5), insert = ins) }
-            .withRed().mapIndexed { i, v -> if (i == 0) v.copy(opensInsert = true) else v }
+            .withRed().withWords().mapIndexed { i, v -> if (i == 0) v.copy(opensInsert = true) else v }
     }
 
     private fun plainChapter(tid: Int, book: Int, chapter: Int): List<Verse> {
@@ -255,7 +264,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
                 "(SELECT count(n.confidence) $sub), (${bsbCount("v")}) FROM verses v " +
                 "WHERE v.translation_id=? AND v.book_id=? AND v.chapter=? ORDER BY v.verse", tid, book, chapter
         ) { Verse(it.getLong(0), book, chapter, it.getInt(1), it.getString(2), it.getInt(3), it.getInt(4),
-            contested = it.getInt(5) > 0, bsbCount = it.getInt(6)) }.withRed()
+            contested = it.getInt(5) > 0, bsbCount = it.getInt(6)) }.withRed().withWords()
         // Verses the KJV has and this translation's source text lacks (e.g. Matt 17:21), shown as gaps.
         val have = verses.map { it.verse }.toSet()
         val gaps = db.list(
@@ -351,6 +360,28 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             "ORDER BY verse_id, start") { it.getLong(0) to (it.getInt(1) until it.getInt(2)) }
             .groupBy({ it.first }, { it.second })
     }
+
+    /** Adds the explained words to these verses. */
+    private fun List<Verse>.withWords(): List<Verse> {
+        val ids = map { it.id }.filter { it > 0 }
+        if (ids.isEmpty()) return this
+        val words = db.list("SELECT verse_id, start, \"end\", glossary_id, shown FROM glossary_spans " +
+            "WHERE verse_id IN (${ids.joinToString(",")}) ORDER BY verse_id, start") {
+            it.getLong(0) to Word(it.getInt(1) until it.getInt(2), it.getInt(3), it.getInt(4) == 1)
+        }.groupBy({ it.first }, { it.second })
+        return if (words.isEmpty()) this else map { v -> words[v.id]?.let { v.copy(words = it) } ?: v }
+    }
+
+    /** Every word a translation's glossary explains, in alphabetical order. */
+    fun glossary(tid: Int): List<GlossaryEntry> =
+        db.list("SELECT id, term, note FROM glossary WHERE translation_id=? ORDER BY term COLLATE NOCASE", tid) {
+            GlossaryEntry(it.getInt(0), it.getString(1), it.getString(2))
+        }
+
+    fun glossaryEntry(tid: Int, id: Int): GlossaryEntry? =
+        db.list("SELECT id, term, note FROM glossary WHERE translation_id=$tid AND id=$id") {
+            GlossaryEntry(it.getInt(0), it.getString(1), it.getString(2))
+        }.firstOrNull()
 
     private fun List<Verse>.withRed(): List<Verse> {
         val red = redLetters(map { it.id })
@@ -485,6 +516,12 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             // What changed in each release of a translation (the Claude Translation's CHANGELOG.md). Added in 0.10.0.
             "CREATE TABLE IF NOT EXISTS changelog (translation_id INTEGER NOT NULL, id INTEGER NOT NULL, " +
                 "date TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)",
+            // Words a reader may not know, explained, and where they stand in the verses. Added in 0.11.0.
+            "CREATE TABLE IF NOT EXISTS glossary (translation_id INTEGER NOT NULL, id INTEGER NOT NULL, " +
+                "term TEXT NOT NULL, note TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS glossary_spans (verse_id INTEGER NOT NULL, start INTEGER NOT NULL, " +
+                "\"end\" INTEGER NOT NULL, glossary_id INTEGER NOT NULL, shown INTEGER NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS glossary_spans_verse ON glossary_spans (verse_id)",
         )
 
         /** An SQL expression counting the BSB differences recorded for the verse aliased [v] in its own translation. */
