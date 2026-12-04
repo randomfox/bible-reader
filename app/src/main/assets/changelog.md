@@ -1,4 +1,4 @@
-## 0.11.0 · 2026-12-02 · Unfamiliar words explained
+## 0.11.0 · 2026-12-04 · Unfamiliar words explained
 - **Words explained.** In the Claude Translation, words a first-time reader may not know (an omer, a cubit, Sheol, the Feast of Booths, a centurion) have a dotted underline where they first come up. Tap one to read a short note.
 - **About → Explained words** lists them all. Turn the underlines off under **⋮ → Explain unfamiliar words**.
 ## 0.10.0 · 2026-12-01 · Updates itself, and shows what's new
