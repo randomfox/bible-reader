@@ -453,6 +453,60 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             ChangeEntry(it.getInt(0).toString(), it.getString(1), it.getString(2), it.getString(3))
         }
 
+    /** The installed version of the study notes, or null. Compose state, so screens update after a download. */
+    var studyVersion by mutableStateOf<String?>(null)
+        private set
+
+    private fun loadStudyVersion() = db.list("SELECT version FROM study_info") { it.getString(0) }.firstOrNull()
+
+    /** Replaces the study notes with these entries. */
+    fun installStudy(entries: List<Study.Entry>, version: String) {
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM study"); db.execSQL("DELETE FROM study_info")
+            val st = db.compileStatement("INSERT INTO study VALUES (?,?,?,?,?,?,?,?)")
+            for (e in entries) for (r in e.refs) {
+                st.bindLong(1, e.kind.ordinal.toLong()); st.bindString(2, e.title); st.bindLong(3, r.book.toLong())
+                st.bindLong(4, r.c1.toLong()); st.bindLong(5, r.v1.toLong()); st.bindLong(6, r.c2.toLong())
+                st.bindLong(7, r.v2.toLong()); st.bindString(8, e.body); st.executeInsert()
+            }
+            db.execSQL("INSERT INTO study_info VALUES (?)", arrayOf(version))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        studyVersion = loadStudyVersion()
+    }
+
+    fun removeStudy() {
+        db.execSQL("DELETE FROM study"); db.execSQL("DELETE FROM study_info")
+        studyVersion = null
+    }
+
+    /** A study note shown with a verse: the passage it is on, and its text. */
+    data class StudyNote(val passage: Study.Passage, val body: String)
+
+    /**
+     * The study notes on passages that include this verse (through its KJV keys), the passage notes before the verse
+     * notes: by where the passage starts, the longer first.
+     */
+    fun studyNotes(verse: Verse): List<StudyNote> {
+        if (studyVersion == null || verse.book > 66) return emptyList()
+        val keys = keys(verse).map { it.first * 1000 + it.second }
+        if (keys.isEmpty()) return emptyList()
+        val cond = keys.joinToString(" OR ") { "(c1*1000+v1 <= $it AND c2*1000+v2 >= $it)" }
+        return db.list("SELECT DISTINCT c1, v1, c2, v2, body FROM study WHERE kind=${Study.Kind.NOTE.ordinal} " +
+            "AND book_id=? AND ($cond) ORDER BY c1*1000+v1, c2*1000+v2 DESC", verse.book) {
+            StudyNote(Study.Passage(verse.book, it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)), it.getString(4))
+        }
+    }
+
+    /** A book's introduction, summary, theme articles and profiles, in that order. */
+    fun studyArticles(book: Int): List<Pair<Study.Kind, Pair<String, String>>> =
+        if (studyVersion == null) emptyList()
+        else db.list("SELECT kind, title, body FROM study WHERE book_id=? AND kind<>${Study.Kind.NOTE.ordinal} " +
+            "GROUP BY kind, title ORDER BY kind, min(c1*1000+v1)", book) {
+            Study.Kind.entries[it.getInt(0)] to (it.getString(1) to it.getString(2))
+        }
+
     /** Set by [open] when it installed the Claude Translation bundled in the APK. */
     var ctFromApk = false
         private set
@@ -522,6 +576,11 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             "CREATE TABLE IF NOT EXISTS glossary_spans (verse_id INTEGER NOT NULL, start INTEGER NOT NULL, " +
                 "\"end\" INTEGER NOT NULL, glossary_id INTEGER NOT NULL, shown INTEGER NOT NULL)",
             "CREATE INDEX IF NOT EXISTS glossary_spans_verse ON glossary_spans (verse_id)",
+            // The Tyndale Open Study Notes, one row per passage an entry is on (KJV numbering). Added in 0.12.0.
+            "CREATE TABLE IF NOT EXISTS study (kind INTEGER NOT NULL, title TEXT NOT NULL, book_id INTEGER NOT NULL, " +
+                "c1 INTEGER NOT NULL, v1 INTEGER NOT NULL, c2 INTEGER NOT NULL, v2 INTEGER NOT NULL, body TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS study_book ON study (book_id, kind)",
+            "CREATE TABLE IF NOT EXISTS study_info (version TEXT NOT NULL)",
         )
 
         /** An SQL expression counting the BSB differences recorded for the verse aliased [v] in its own translation. */
@@ -565,6 +624,7 @@ class BibleDb private constructor(private val db: SQLiteDatabase) {
             for (b in Apocrypha.BOOKS) sql.execSQL("INSERT OR IGNORE INTO books VALUES (?,?,?,?,'AP',?)",
                 arrayOf<Any>(b.id, b.code, b.abbrev, b.name, b.chapters))
             val lib = BibleDb(sql)
+            lib.studyVersion = lib.loadStudyVersion()
             val bundled = context.assets.open("core.version").use { it.readBytes().decodeToString().trim() }
             // The bundled version this app last saw. If it hasn't changed, an installed CT that differs from
             // it was downloaded from a Claude Translation release (Translations → Update) and must not be replaced.

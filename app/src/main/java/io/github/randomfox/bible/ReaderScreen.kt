@@ -491,6 +491,7 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
     val parallel = remember(verse) { db.parallel(verse) }
     val mine = remember(verse, state.notes.revision) { state.notes.forKeys(verse.book, db.keys(verse)) }
     val words = remember(verse) { verse.words.map { it.id }.distinct().mapNotNull { db.glossaryEntry(t.id, it) } }
+    val study = remember(verse, db.studyVersion) { db.studyNotes(verse) }
     var tab by remember { mutableIntStateOf(if (notes.isNotEmpty() || mine.isNotEmpty() || bsbNotes.isNotEmpty()) 1 else 0) }
     val ref = "${db.book(verse.book).name} ${verse.label ?: "${verse.chapter}:${verse.verse}"}"
     val plain = verse.text.let { if (t.italicBrackets) it.replace("[", "").replace("]", "") else it }
@@ -518,9 +519,18 @@ private fun VerseSheet(db: BibleDb, state: AppState, t: Translation, verse: Vers
                 Tab(tab == 0, { tab = 0 }, text = { Text("Compare") })
                 val count = notes.size + mine.size + bsbNotes.size
                 Tab(tab == 1, { tab = 1 }, text = { Text(if (count == 0) "Notes" else "Notes ($count)") })
+                if (db.studyVersion != null) Tab(tab == 2, { tab = 2 }, text = { Text(if (study.isEmpty()) "Study" else "Study (${study.size})") })
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp)) {
                 if (tab == 0) parallel.forEach { p -> ParallelBlock(db, p, verse, state.fontSize, state.redLetters) }
+                else if (tab == 2) {
+                    if (study.isEmpty()) Text("No study note on this verse.", color = c.muted)
+                    study.forEachIndexed { i, n ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = c.muted.copy(alpha = 0.2f))
+                        StudyText(n.body, { r -> onDismiss(); state.goTo(r.book, r.c1, r.v1) })
+                    }
+                    Text(Study.ATTRIBUTION, Modifier.padding(top = 16.dp), color = c.muted, fontSize = 12.sp, lineHeight = 17.sp)
+                }
                 else {
                     UserNotesSection(db, state, verse, t.id, mine, onDismiss)
                     if (words.isNotEmpty()) {

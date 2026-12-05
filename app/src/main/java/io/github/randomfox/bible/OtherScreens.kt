@@ -211,8 +211,11 @@ fun BookInfoScreen(db: BibleDb, state: AppState, bookId: Int) {
     val bsb = remember(state.translationId, bookId) { db.bsbBookNotes(state.translationId, bookId) }
     Scaffold(topBar = { BlueBar({ Text(book.name) }, onBack = { state.screen = Screen.Chapters(bookId) }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
-            if (notes.isEmpty() && bsb.isEmpty()) Text("No notes on this book for ${db.translation(state.translationId).name}.",
+            if (notes.isEmpty() && bsb.isEmpty() && db.studyVersion == null) Text("No notes on this book for ${db.translation(state.translationId).name}.",
                 color = LocalBibleColors.current.muted)
+            StudyArticles(db, state, bookId)
+            if (notes.isNotEmpty() && db.studyVersion != null)
+                HorizontalDivider(Modifier.padding(vertical = 16.dp), color = LocalBibleColors.current.muted.copy(alpha = 0.3f))
             notes.forEach { Markdown(it) }
             bsb.forEach {
                 HorizontalDivider(Modifier.padding(vertical = 16.dp), color = LocalBibleColors.current.muted.copy(alpha = 0.3f))
@@ -320,7 +323,7 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 "Check for updates fetches the second of them. Updating the app downloads it from GitHub. Tapping Download or Update " +
                 "fetches that translation from its publisher: GitHub for the Claude Translation, eBible.org for the KJV, BSB, WEB, YLT and Textus Receptus, and the " +
                 "Open Scriptures Hebrew Bible and SBL Greek New Testament projects on GitHub " +
-                "(raw.githubusercontent.com) for the Hebrew and Greek. Listening to a recording streams each chapter " +
+                "(raw.githubusercontent.com) for the Hebrew and Greek, and tyndaleopenresources.com for the study notes. Listening to a recording streams each chapter " +
                 "from its publisher as it plays: openbible.com for the BSB read by Bob Souer, eBible.org for the WEB " +
                 "read by Winfred Henson. The phone's own voice, which can read any English translation, works " +
                 "offline. Nothing else is sent: no account, analytics, ads or tracking. The publisher sees your IP " +
@@ -343,7 +346,37 @@ fun AboutScreen(db: BibleDb, state: AppState) {
                 Text("Licence: ${t.license}", Modifier.padding(top = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(t.attribution, Modifier.padding(top = 4.dp), fontSize = 13.sp, lineHeight = 19.sp, color = c.muted)
             }
+            if (db.studyVersion != null) {
+                HorizontalDivider(Modifier.padding(vertical = 16.dp), color = c.muted.copy(alpha = 0.25f))
+                Text(Study.NAME, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text("Licence: CC BY-SA 4.0", Modifier.padding(top = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(Study.ATTRIBUTION, Modifier.padding(top = 4.dp), fontSize = 13.sp, lineHeight = 19.sp, color = c.muted)
+            }
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
     }
+}
+
+/** A book's introduction, summary, themes and people from the study notes; each opens with a tap. */
+@Composable
+private fun StudyArticles(db: BibleDb, state: AppState, bookId: Int) {
+    val c = LocalBibleColors.current
+    val articles = remember(bookId, db.studyVersion) { db.studyArticles(bookId) }
+    if (articles.isEmpty()) return
+    var open by remember(bookId) { mutableStateOf(setOf(0)) }  // the summary starts open
+    Text(Study.NAME.uppercase(), color = c.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    var last: Study.Kind? = null
+    articles.forEachIndexed { i, (kind, entry) ->
+        val (title, body) = entry
+        if (kind != last && kind != Study.Kind.SUMMARY && kind != Study.Kind.INTRO)
+            Text(kind.label, Modifier.padding(top = 14.dp), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        last = kind
+        val name = when (kind) { Study.Kind.SUMMARY -> "At a glance"; Study.Kind.INTRO -> "Introduction"; else -> title }
+        val isOpen = i in open
+        Text((if (isOpen) "▾ " else "▸ ") + name, Modifier.fillMaxWidth()
+            .clickable { open = if (isOpen) open - i else open + i }.padding(vertical = 8.dp),
+            color = c.verseNumber, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        if (isOpen) StudyText(body, { r -> state.goTo(r.book, r.c1, r.v1) }, skipTitle = true)
+    }
+    Text(Study.ATTRIBUTION, Modifier.padding(top = 12.dp), color = c.muted, fontSize = 12.sp, lineHeight = 17.sp)
 }

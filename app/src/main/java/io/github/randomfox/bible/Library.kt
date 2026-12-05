@@ -127,6 +127,39 @@ class Library(private val context: Context, private val db: BibleDb) {
         }
     }
 
+    /** Downloads the Tyndale Open Study Notes from Tyndale's site and installs them. Progress is kept under [STUDY]. */
+    fun downloadStudy() {
+        if (progress[STUDY] != null) return
+        progress[STUDY] = 0f
+        scope.launch {
+            val tmp = File(context.cacheDir, "study.download")
+            try {
+                fetch(Study.URL, tmp) { progress[STUDY] = it * 0.7f }
+                val entries = tmp.inputStream().buffered().use { Study.read(it) }
+                check(entries.count { it.kind == Study.Kind.NOTE } >= 15_000 && entries.count { it.kind == Study.Kind.INTRO } >= 60) {
+                    "The file from ${Study.HOST} didn't hold the whole set of notes. Try again later."
+                }
+                progress[STUDY] = 1f
+                db.installStudy(entries, Study.VERSION)
+                error = null
+                networkBlocked = false
+            } catch (ex: Exception) {
+                val known = ex is IllegalStateException || ex is IllegalArgumentException
+                error = "${Study.NAME}: " + (ex.message?.takeIf { known }
+                    ?: "download from ${Study.HOST} failed. Check your connection, or whether network access is allowed for this app.")
+                if (!known) networkBlocked = true
+            } finally {
+                tmp.delete()
+                progress.remove(STUDY)
+            }
+        }
+    }
+
+    companion object {
+        /** The key in [progress] for the study notes, which are not a translation. */
+        const val STUDY = -1
+    }
+
     /** Downloads the published Claude Translation pack, checks its SHA-256 and installs it over the built-in copy. */
     private fun installCt(tmp: File, onProgress: (Float) -> Unit) {
         val ct = ctLatest ?: error("Couldn't find the published Claude Translation. Try again.")
@@ -225,6 +258,38 @@ fun LibraryScreen(db: BibleDb, state: AppState, library: Library) {
                     context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.fromParts("package", context.packageName, null)))
                 }, Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) { Text("Open app settings") }
+            }
+            item(key = "study") {
+                val p = library.progress[Library.STUDY]
+                val have = db.studyVersion
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+                    Text("STUDY NOTES", color = c.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(Study.NAME, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Text("2.9 MB from ${Study.HOST} · CC BY-SA 4.0", color = c.muted, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        when {
+                            p != null -> Text(if (p >= 1f) "Installing…" else "${(p * 100).toInt()}%", color = c.verseNumber)
+                            have == null -> Button({ library.downloadStudy() }) { Text("Download") }
+                            have != Study.VERSION -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton({ db.removeStudy() }) { Text("Remove") }
+                                Button({ library.downloadStudy() }) { Text("Update") }
+                            }
+                            else -> OutlinedButton({ db.removeStudy() }) { Text("Remove") }
+                        }
+                    }
+                    if (p != null) LinearProgressIndicator({ p }, Modifier.fillMaxWidth().padding(top = 8.dp))
+                    Text("A study Bible's notes from Tyndale House: about 17,000 notes on the text, an introduction to " +
+                        "every book, and articles on themes and people. Tap a verse and open Study to read the notes on " +
+                        "it; a book's introduction and articles are under About the book. They work with every " +
+                        "translation.", Modifier.padding(top = 6.dp), fontSize = 14.sp, lineHeight = 20.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = c.muted.copy(alpha = 0.15f))
+                Text("TRANSLATIONS", Modifier.padding(start = 18.dp, top = 14.dp), color = c.muted, fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold)
             }
             items(entries, key = { it.id }) { e ->
                 val have = db.installedVersion(e.id)
