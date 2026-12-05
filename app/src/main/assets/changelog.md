@@ -1,4 +1,4 @@
-## 0.12.0 · unreleased · Study notes
+## 0.12.0 · 2026-12-05 · Study notes
 - **Study notes.** Download the Tyndale Open Study Notes on the Translations screen: about 17,000 notes on the text from Tyndale House, free under CC BY-SA. Tap a verse and open **Study** to read the notes on it, in any translation. References in a note open the passage.
 - **About a book** now has Tyndale's summary and introduction of the book, and its articles on themes and people.
 ## 0.11.0 · 2026-12-04 · Unfamiliar words explained
